@@ -186,18 +186,25 @@ func TestDaemonEndToEnd(t *testing.T) {
 	if got := get(); got != "CH#1" {
 		t.Fatalf("default path reached %q, want CH#1", got)
 	}
-	resolve("www.video.test")
-	if got := get(); got != "US#1" {
-		t.Fatalf("after resolving a video name, reached %q, want US#1", got)
+	// The fake servers answer every A query with 10.2.0.1, and the runner's
+	// own background lookups go through the tunnel's DNS too, so one of
+	// them can move 10.2.0.1 back to the default set between our lookup
+	// and our request. Resolve again before calling it a failure.
+	reachAfter := func(name, want, what string) {
+		t.Helper()
+		var got string
+		for i := 0; i < 3; i++ {
+			resolve(name)
+			if got = get(); got == want {
+				return
+			}
+			t.Logf("after resolving %s, reached %q; resolving again", name, got)
+		}
+		t.Fatalf("after resolving a %s name, reached %q, want %s", what, got, want)
 	}
-	resolve("www.news.test")
-	if got := get(); got != "DE#2" {
-		t.Fatalf("after resolving a news name, reached %q, want DE#2", got)
-	}
-	resolve("a.example.test")
-	if got := get(); got != "CH#1" {
-		t.Fatalf("after resolving a default name, reached %q, want CH#1", got)
-	}
+	reachAfter("www.video.test", "US#1", "video")
+	reachAfter("www.news.test", "DE#2", "news")
+	reachAfter("a.example.test", "CH#1", "default")
 
 	// A set that skips the VPN is resolved by the network's resolver, and
 	// its addresses get a host route around the tunnel before the answer
