@@ -104,7 +104,11 @@ print(next(x["udid"] for k, v in sorted(d.items(), reverse=True) if "tvOS" in k 
   sleep 20
   xcrun simctl io "$udid" screenshot "$SHOTS/launch.png"
   # The app must still be running, with the engine started.
-  xcrun simctl spawn "$udid" launchctl list | grep -q dev.smartvpn.app
+  echo "app console:"; tail -n 40 "$SHOTS/console.log" || true
+  if ! xcrun simctl spawn "$udid" launchctl list | grep -q dev.smartvpn.app; then
+    echo "the app is not running after launch"; exit 1
+  fi
+  echo "the app is still running after 20 s"
   xcrun simctl terminate "$udid" dev.smartvpn.app || true
   xcrun simctl shutdown "$udid" || true
 fi

@@ -212,7 +212,7 @@ struct TVSignInView: View {
                 Text(e).foregroundStyle(.red)
             }
         }
-        .onChange(of: model.status.signedIn) { signedIn in
+        .onChange(of: model.status.signedIn) { _, signedIn in
             if signedIn { password = "" }
         }
     }
