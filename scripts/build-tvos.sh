@@ -100,13 +100,17 @@ print(next(x["udid"] for k, v in sorted(d.items(), reverse=True) if "tvOS" in k 
   xcrun simctl boot "$udid" || true
   xcrun simctl bootstatus "$udid" -b
   xcrun simctl install "$udid" "$SIMAPP"
-  xcrun simctl launch --console-pty "$udid" dev.smartvpn.app > "$SHOTS/console.log" 2>&1 &
+  # Output goes to files, not a console pipe: a closed pipe would kill the
+  # app with SIGPIPE the first time the engine logs to stderr.
+  xcrun simctl launch --stdout="$SHOTS/stdout.log" --stderr="$SHOTS/stderr.log" "$udid" dev.smartvpn.app
   sleep 20
   xcrun simctl io "$udid" screenshot "$SHOTS/launch.png"
-  # The app must still be running, with the engine started.
-  echo "app console:"; tail -n 40 "$SHOTS/console.log" || true
+  echo "app output:"; tail -n 40 "$SHOTS/stdout.log" "$SHOTS/stderr.log" 2>/dev/null || true
   if ! xcrun simctl spawn "$udid" launchctl list | grep -q dev.smartvpn.app; then
-    echo "the app is not running after launch"; exit 1
+    echo "the app is not running after launch"
+    report=$(ls -t "$HOME"/Library/Logs/DiagnosticReports/SmartVPN* 2>/dev/null | head -1 || true)
+    if [ -n "$report" ]; then echo "crash report $report:"; head -n 120 "$report"; fi
+    exit 1
   fi
   echo "the app is still running after 20 s"
   xcrun simctl terminate "$udid" dev.smartvpn.app || true
