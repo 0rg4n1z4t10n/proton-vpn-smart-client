@@ -19,6 +19,16 @@ type NetTunnel struct {
 
 // NewNetTunnel brings up a user-space tunnel and waits for the handshake.
 func NewNetTunnel(ctx context.Context, cfg Config, logf Logf) (*NetTunnel, error) {
+	return newNetTunnel(ctx, cfg, nil, logf)
+}
+
+// NewProtectedNetTunnel is NewNetTunnel with every socket passed to protect
+// first, for hosts where the system tunnel would otherwise capture them.
+func NewProtectedNetTunnel(ctx context.Context, cfg Config, protect ProtectSocket, logf Logf) (*NetTunnel, error) {
+	return newNetTunnel(ctx, cfg, protect, logf)
+}
+
+func newNetTunnel(ctx context.Context, cfg Config, protect ProtectSocket, logf Logf) (*NetTunnel, error) {
 	addrs := []netip.Addr{ClientIPv4}
 	dns := []netip.Addr{DNSv4}
 	if cfg.IPv6 {
@@ -29,7 +39,7 @@ func NewNetTunnel(ctx context.Context, cfg Config, logf Logf) (*NetTunnel, error
 	if err != nil {
 		return nil, err
 	}
-	dev, err := newWGDevice(cfg, tdev, nil, logf)
+	dev, err := newWGDevice(cfg, tdev, protect, logf)
 	if err != nil {
 		tdev.Close()
 		return nil, err

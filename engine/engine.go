@@ -27,6 +27,8 @@ type Options struct {
 	// keep tunnel traffic off the tunnel itself).
 	Protect tunnel.ProtectSocket
 	Logf    tunnel.Logf
+	// Logs, if set, backs the "logs" command.
+	Logs *LogRing
 	// API overrides the Proton client (tests).
 	API *proton.Client
 	// Prober overrides the default probe runner (tests).

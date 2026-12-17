@@ -124,7 +124,7 @@ func fakeAPI(t *testing.T, servers []fakeLogical) *proton.Client {
 
 func TestEngineRoutesDomainSets(t *testing.T) {
 	api := proton.NewClient()
-	e, err := New(Options{API: api, Logf: t.Logf})
+	e, err := New(Options{API: api, Logf: tunnel.TestLogf(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

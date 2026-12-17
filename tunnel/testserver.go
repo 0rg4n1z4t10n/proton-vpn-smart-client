@@ -60,7 +60,9 @@ func NewTestServer(transport Transport, clientPub []byte) (*TestServer, error) {
 	var bind conn.Bind
 	switch transport {
 	case UDP:
-		bind = conn.NewDefaultBind()
+		// The simple bind avoids batched sends, which some sandboxed Linux
+		// kernels reject.
+		bind = &protectedUDPBind{protect: func(int) int { return 0 }}
 	case TCP:
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

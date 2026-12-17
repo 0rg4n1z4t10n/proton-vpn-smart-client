@@ -128,14 +128,21 @@ type streamBind struct {
 	protect ProtectSocket
 	logf    Logf
 
-	mu     sync.Mutex
-	ep     *streamEndpoint
-	c      net.Conn
-	gen    uint64 // bumps on every new connection
-	enc    frameEncoder
-	dec    frameDecoder
-	closed bool
-	wmu    sync.Mutex
+	mu      sync.Mutex
+	ep      *streamEndpoint
+	sc      *streamConn
+	gen     uint64 // bumps on every new connection
+	closed  bool
+	dialing chan struct{} // non-nil while a dial runs
+}
+
+// streamConn is one live connection with its own framing state.
+type streamConn struct {
+	c   net.Conn
+	gen uint64
+	wmu sync.Mutex
+	enc frameEncoder
+	dec frameDecoder // used only by the receive goroutine
 }
 
 func newStreamBind(useTLS bool, protect ProtectSocket, logf Logf) *streamBind {
@@ -186,12 +193,10 @@ func (b *streamBind) Close() error {
 }
 
 func (b *streamBind) resetLocked() {
-	if b.c != nil {
-		_ = b.c.Close()
-		b.c = nil
+	if b.sc != nil {
+		_ = b.sc.c.Close()
+		b.sc = nil
 	}
-	b.enc = frameEncoder{}
-	b.dec = frameDecoder{}
 }
 
 func (b *streamBind) dial(ep netip.AddrPort) (net.Conn, error) {
@@ -229,34 +234,61 @@ func (b *streamBind) dial(ep netip.AddrPort) (net.Conn, error) {
 	return uc, nil
 }
 
-// current returns the live connection, dialing if needed.
-func (b *streamBind) current() (net.Conn, uint64, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return nil, 0, net.ErrClosed
+// current returns the live connection, dialing if needed. Dialing happens
+// without the lock so Close never waits on a slow server.
+func (b *streamBind) current() (*streamConn, error) {
+	for {
+		b.mu.Lock()
+		if b.closed {
+			b.mu.Unlock()
+			return nil, net.ErrClosed
+		}
+		if b.sc != nil {
+			sc := b.sc
+			b.mu.Unlock()
+			return sc, nil
+		}
+		if b.ep == nil {
+			b.mu.Unlock()
+			return nil, errors.New("no endpoint")
+		}
+		if w := b.dialing; w != nil {
+			b.mu.Unlock()
+			<-w
+			continue
+		}
+		w := make(chan struct{})
+		b.dialing = w
+		dst := b.ep.dst
+		b.mu.Unlock()
+
+		c, err := b.dial(dst)
+
+		b.mu.Lock()
+		b.dialing = nil
+		close(w)
+		if err != nil {
+			b.mu.Unlock()
+			b.log("stream dial %s: %v", dst, err)
+			return nil, err
+		}
+		if b.closed || b.ep == nil || b.ep.dst != dst {
+			b.mu.Unlock()
+			c.Close()
+			continue
+		}
+		b.gen++
+		b.sc = &streamConn{c: c, gen: b.gen}
+		sc := b.sc
+		b.mu.Unlock()
+		return sc, nil
 	}
-	if b.c != nil {
-		return b.c, b.gen, nil
-	}
-	if b.ep == nil {
-		return nil, 0, errors.New("no endpoint")
-	}
-	c, err := b.dial(b.ep.dst)
-	if err != nil {
-		b.log("stream dial %s: %v", b.ep.dst, err)
-		return nil, 0, err
-	}
-	b.c = c
-	b.gen++
-	b.enc, b.dec = frameEncoder{}, frameDecoder{}
-	return c, b.gen, nil
 }
 
-func (b *streamBind) fail(gen uint64, err error) {
+func (b *streamBind) fail(sc *streamConn, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.gen == gen && b.c != nil {
+	if b.sc == sc {
 		b.log("stream connection lost: %v", err)
 		b.resetLocked()
 	}
@@ -264,7 +296,7 @@ func (b *streamBind) fail(gen uint64, err error) {
 
 func (b *streamBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 	for {
-		c, gen, err := b.current()
+		sc, err := b.current()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return 0, net.ErrClosed
@@ -272,7 +304,7 @@ func (b *streamBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 			time.Sleep(time.Second)
 			continue
 		}
-		n, err := b.dec.decode(c, packets[0])
+		n, err := sc.dec.decode(sc.c, packets[0])
 		if err != nil {
 			b.mu.Lock()
 			closed := b.closed
@@ -280,7 +312,7 @@ func (b *streamBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 			if closed {
 				return 0, net.ErrClosed
 			}
-			b.fail(gen, err)
+			b.fail(sc, err)
 			continue
 		}
 		b.mu.Lock()
@@ -292,21 +324,21 @@ func (b *streamBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 }
 
 func (b *streamBind) Send(bufs [][]byte, _ conn.Endpoint) error {
-	c, gen, err := b.current()
+	sc, err := b.current()
 	if err != nil {
 		return err
 	}
-	b.wmu.Lock()
-	defer b.wmu.Unlock()
+	sc.wmu.Lock()
+	defer sc.wmu.Unlock()
 	out := make([]byte, 0, 1500*len(bufs))
 	for _, m := range bufs {
 		if len(m) > maxFrameBytes {
 			return fmt.Errorf("packet of %d bytes too large for stream", len(m))
 		}
-		out = b.enc.encode(out, m)
+		out = sc.enc.encode(out, m)
 	}
-	if _, err := c.Write(out); err != nil {
-		b.fail(gen, err)
+	if _, err := sc.c.Write(out); err != nil {
+		b.fail(sc, err)
 		return err
 	}
 	return nil

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -42,9 +43,17 @@ func startServer(t *testing.T, transport Transport, clientPub []byte, body strin
 }
 
 func TestNetTunnelEndToEnd(t *testing.T) {
-	for _, tr := range []Transport{UDP, TCP} {
-		t.Run(string(tr), func(t *testing.T) {
-			if tr == UDP && runtime.GOOS == "linux" && os.Getenv("SMARTVPN_UDP_TEST") == "" {
+	for _, tc := range []struct {
+		tr        Transport
+		protected bool
+	}{{UDP, false}, {UDP, true}, {TCP, false}, {TCP, true}} {
+		tr := tc.tr
+		name := string(tr)
+		if tc.protected {
+			name += "-protected"
+		}
+		t.Run(name, func(t *testing.T) {
+			if tr == UDP && !tc.protected && runtime.GOOS == "linux" && os.Getenv("SMARTVPN_UDP_TEST") == "" {
 				// wireguard-go's batched UDP send fails with EINVAL in some
 				// sandboxed Linux kernels; CI runs this on macOS.
 				t.Skip("set SMARTVPN_UDP_TEST=1 to run the UDP loopback test on Linux")
@@ -53,7 +62,13 @@ func TestNetTunnelEndToEnd(t *testing.T) {
 			spub, ep := startServer(t, tr, cpub, "hello "+string(tr))
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			nt, err := NewNetTunnel(ctx, Config{PrivateKey: cpriv, ServerPublicKey: spub, Endpoint: ep, Transport: tr, ServerName: "test"}, t.Logf)
+			cfg := Config{PrivateKey: cpriv, ServerPublicKey: spub, Endpoint: ep, Transport: tr, ServerName: "test"}
+			var protected atomic.Int32
+			var protect ProtectSocket
+			if tc.protected {
+				protect = func(int) int { protected.Add(1); return 0 }
+			}
+			nt, err := newNetTunnel(ctx, cfg, protect, TestLogf(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -72,6 +87,9 @@ func TestNetTunnelEndToEnd(t *testing.T) {
 				if got := resp.Header.Get("X-Seen-From"); got == "" || netip.MustParseAddrPort(got).Addr() != ClientIPv4 {
 					t.Fatalf("server saw %q", got)
 				}
+			}
+			if tc.protected && protected.Load() == 0 {
+				t.Fatal("protect was never called")
 			}
 			rx, tx, last := nt.Stats()
 			if rx == 0 || tx == 0 || last.IsZero() {
