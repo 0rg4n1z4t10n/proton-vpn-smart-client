@@ -1,0 +1,222 @@
+// Package engine is the shared VPN core used by the macOS and iOS packet
+// tunnel providers and by the macOS helper daemon. It keeps one WireGuard
+// session per server in use and routes each domain set's traffic through its
+// own server, choosing servers manually, by Proton's score, or by a probe.
+package engine
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
+)
+
+// SelectionMode says how a server is chosen.
+type SelectionMode string
+
+const (
+	// ModeManual uses the named logical server (e.g. "CH#12").
+	ModeManual SelectionMode = "manual"
+	// ModeFastest uses the online server with the best Proton score in the country.
+	ModeFastest SelectionMode = "fastest"
+	// ModeProbe samples a share of the country's servers with an HTTP probe
+	// and uses the best one, re-probing on an interval.
+	ModeProbe SelectionMode = "probe"
+)
+
+// ProbeSpec is the HTTP request used to rank servers and how to judge it.
+type ProbeSpec struct {
+	Method  string            `json:"method,omitempty"` // default GET
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    string            `json:"body,omitempty"`
+	// ExpectStatus lists accepted status codes; empty accepts 200-399.
+	ExpectStatus []int `json:"expectStatus,omitempty"`
+	// BodyContains, when set, must appear in the response body.
+	BodyContains string `json:"bodyContains,omitempty"`
+	// RankBy is "latency" (default): lowest time to the full response wins.
+	RankBy string `json:"rankBy,omitempty"`
+	// SamplePercent of the country's eligible servers to probe (1-100, default 50).
+	SamplePercent int `json:"samplePercent,omitempty"`
+	// Concurrency is how many servers are probed at once (default 8).
+	Concurrency int `json:"concurrency,omitempty"`
+	// TimeoutSeconds per server (default 10).
+	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// IntervalMinutes between re-probes; 0 probes only when connecting.
+	IntervalMinutes int `json:"intervalMinutes,omitempty"`
+	// SwitchMarginPercent: a new server must be this much faster to replace
+	// the current one (default 20), so routes don't flap.
+	SwitchMarginPercent int `json:"switchMarginPercent,omitempty"`
+}
+
+// Normalized fills defaults.
+func (p ProbeSpec) Normalized() ProbeSpec {
+	if p.Method == "" {
+		p.Method = "GET"
+	}
+	if p.SamplePercent <= 0 || p.SamplePercent > 100 {
+		p.SamplePercent = 50
+	}
+	if p.Concurrency <= 0 {
+		p.Concurrency = 8
+	}
+	if p.TimeoutSeconds <= 0 {
+		p.TimeoutSeconds = 10
+	}
+	if p.RankBy == "" {
+		p.RankBy = "latency"
+	}
+	if p.SwitchMarginPercent <= 0 {
+		p.SwitchMarginPercent = 20
+	}
+	return p
+}
+
+// Selection chooses a server for the default route or a domain set.
+type Selection struct {
+	Mode    SelectionMode `json:"mode"`
+	Country string        `json:"country,omitempty"` // ISO code, e.g. "CH"
+	City    string        `json:"city,omitempty"`    // optional filter
+	Server  string        `json:"server,omitempty"`  // logical name for manual mode
+	// SecureCore allows Secure Core servers (excluded by default).
+	SecureCore bool       `json:"secureCore,omitempty"`
+	Probe      *ProbeSpec `json:"probe,omitempty"`
+}
+
+// Validate checks the selection.
+func (s Selection) Validate() error {
+	switch s.Mode {
+	case ModeManual:
+		if s.Server == "" {
+			return fmt.Errorf("manual selection needs a server")
+		}
+	case ModeFastest:
+		if s.Country == "" {
+			return fmt.Errorf("fastest selection needs a country")
+		}
+	case ModeProbe:
+		if s.Country == "" {
+			return fmt.Errorf("probe selection needs a country")
+		}
+		if s.Probe == nil || s.Probe.URL == "" {
+			return fmt.Errorf("probe selection needs a probe URL")
+		}
+	default:
+		return fmt.Errorf("unknown selection mode %q", s.Mode)
+	}
+	return nil
+}
+
+// DomainSet routes the listed domains (and their subdomains) through its
+// own server.
+type DomainSet struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Domains   []string  `json:"domains"`
+	Selection Selection `json:"selection"`
+	Enabled   bool      `json:"enabled"`
+}
+
+// Settings is everything the user configures.
+type Settings struct {
+	// Protocol is "wireguard". IKEv2 may come later.
+	Protocol  string           `json:"protocol"`
+	Transport tunnel.Transport `json:"transport"`
+	// Port overrides the transport's default port; 0 uses Proton's defaults.
+	Port       int         `json:"port,omitempty"`
+	Default    Selection   `json:"default"`
+	DomainSets []DomainSet `json:"domainSets,omitempty"`
+	// BlockIPv6 drops IPv6 traffic so it cannot leak outside the tunnel (default true).
+	AllowIPv6 bool `json:"allowIPv6,omitempty"`
+	// NetShieldLevel 0 off, 1 malware, 2 malware+ads+trackers.
+	NetShieldLevel int `json:"netShieldLevel,omitempty"`
+}
+
+// DefaultSettings returns a working starting point.
+func DefaultSettings() Settings {
+	return Settings{
+		Protocol:  "wireguard",
+		Transport: tunnel.UDP,
+		Default:   Selection{Mode: ModeFastest, Country: "CH"},
+	}
+}
+
+// Validate checks the settings.
+func (s Settings) Validate() error {
+	if s.Protocol != "" && s.Protocol != "wireguard" {
+		return fmt.Errorf("protocol %q is not supported yet", s.Protocol)
+	}
+	if s.Transport != "" && !s.Transport.Valid() {
+		return fmt.Errorf("unknown transport %q", s.Transport)
+	}
+	if err := s.Default.Validate(); err != nil {
+		return fmt.Errorf("default: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, d := range s.DomainSets {
+		if d.ID == "" || seen[d.ID] {
+			return fmt.Errorf("domain set %q: missing or duplicate id", d.Name)
+		}
+		seen[d.ID] = true
+		if !d.Enabled {
+			continue
+		}
+		if len(d.Domains) == 0 {
+			return fmt.Errorf("domain set %q has no domains", d.Name)
+		}
+		if err := d.Selection.Validate(); err != nil {
+			return fmt.Errorf("domain set %q: %w", d.Name, err)
+		}
+	}
+	return nil
+}
+
+func (s Settings) transport() tunnel.Transport {
+	if s.Transport == "" {
+		return tunnel.UDP
+	}
+	return s.Transport
+}
+
+// normalizeDomain lower-cases and strips "*." and trailing dots.
+func normalizeDomain(d string) string {
+	d = strings.ToLower(strings.TrimSpace(d))
+	d = strings.TrimPrefix(d, "*.")
+	d = strings.TrimPrefix(d, ".")
+	return strings.TrimSuffix(d, ".")
+}
+
+// domainMatcher maps names to domain set IDs by longest suffix.
+type domainMatcher struct{ suffix map[string]string }
+
+func newDomainMatcher(sets []DomainSet) *domainMatcher {
+	m := &domainMatcher{suffix: map[string]string{}}
+	for _, s := range sets {
+		if !s.Enabled {
+			continue
+		}
+		for _, d := range s.Domains {
+			if n := normalizeDomain(d); n != "" {
+				m.suffix[n] = s.ID
+			}
+		}
+	}
+	return m
+}
+
+// match returns the set for name, or "" for the default route.
+func (m *domainMatcher) match(name string) string {
+	name = normalizeDomain(name)
+	for name != "" {
+		if id, ok := m.suffix[name]; ok {
+			return id
+		}
+		i := strings.IndexByte(name, '.')
+		if i < 0 {
+			break
+		}
+		name = name[i+1:]
+	}
+	return ""
+}
+

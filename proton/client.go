@@ -18,9 +18,10 @@ import (
 // DefaultBaseURL is the Proton VPN API endpoint.
 const DefaultBaseURL = "https://vpn-api.proton.me"
 
-// DefaultAppVersion is sent as x-pm-appversion. Proton rejects unknown app
-// identifiers, so this mimics the Linux app. Users can override it in settings.
-const DefaultAppVersion = "linux-vpn@4.13.1"
+// DefaultAppVersion is sent as x-pm-appversion. "Other" is the value Proton's
+// own open-source client library uses for third-party apps; this client does
+// not present itself as one of Proton's apps.
+const DefaultAppVersion = "Other"
 
 // APIError is an error returned by the Proton API.
 type APIError struct {
@@ -75,7 +76,7 @@ func NewClient() *Client {
 	return &Client{
 		BaseURL:    DefaultBaseURL,
 		AppVersion: DefaultAppVersion,
-		UserAgent:  "ProtonVPN/4.13.1 (Linux; Smart Client)",
+		UserAgent:  "SmartVPN (third-party WireGuard client)",
 		HTTP:       &http.Client{Timeout: 30 * time.Second},
 	}
 }
