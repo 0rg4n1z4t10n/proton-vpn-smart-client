@@ -56,22 +56,26 @@ func testProbeThroughWireGuard(t *testing.T, tr tunnel.Transport) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	start := time.Now()
 	res, err := e.Run(ctx, spec, ls, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	first := time.Since(start)
 	if res.Best == nil || res.Best.Passed != 2 || res.Best.Handshake <= 0 {
 		t.Fatalf("%+v", res.Servers)
 	}
 
 	// Run again right away: the connector spaces reopenings out so the
-	// server accepts the new handshake at once.
-	start := time.Now()
+	// server accepts the new handshake at once. A dropped handshake would
+	// cost WireGuard's 5s retry, so compare with the first run rather than a
+	// fixed time (the race detector makes both slower).
+	start = time.Now()
 	if _, err := e.Run(ctx, spec, ls, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Fatalf("second run took %s", d)
+	if d := time.Since(start); d > first+3*time.Second {
+		t.Fatalf("second run took %s, first %s", d, first)
 	}
 }
 
