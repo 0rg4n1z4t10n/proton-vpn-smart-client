@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stop the running helper before its binary is replaced. The helper puts the
+# system's DNS back when it stops.
+launchctl bootout system/dev.smartvpn.daemon 2>/dev/null || true
+exit 0

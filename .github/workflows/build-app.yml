@@ -1,6 +1,6 @@
-# Builds the macOS and iOS apps for a release. Called by release.yml.
-# Uploads everything to publish as the "app-dist" artifact.
-# The app work fills this in; until then it uploads nothing.
+# Builds the macOS and iOS apps (unsigned, see docs/signing.md) and their
+# installers with scripts/build-app.sh. Called by ci.yml on every push and by
+# release.yml, which publishes the "app-dist" artifact.
 name: Build app
 
 on:
@@ -15,19 +15,19 @@ permissions:
 
 jobs:
   app:
+    name: App (macOS and iOS)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install XcodeGen
+        run: brew install xcodegen
       - name: Build
-        run: |
-          mkdir -p dist
-          if [ -x scripts/build-app.sh ]; then
-            scripts/build-app.sh "${{ inputs.version }}" dist
-          else
-            echo "no app build yet"
-          fi
+        run: scripts/build-app.sh "${{ inputs.version }}" dist
       - uses: actions/upload-artifact@v4
         with:
           name: app-dist
           path: dist/
-          if-no-files-found: ignore
+          if-no-files-found: error

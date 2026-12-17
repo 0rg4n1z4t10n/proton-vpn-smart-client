@@ -111,6 +111,9 @@ jobs:
           cat > notes.md <<NOTES
           Built and published by GitHub Actions from $(git rev-parse --short HEAD).
 
+          - **SmartVPN-$VERSION-macos.pkg**: the SmartVPN app with its helper, which runs the tunnel on macOS without a signed Network Extension. Installs to /Applications. It isn't notarized, so open it with right-click > Open the first time.
+          - **SmartVPN-$VERSION-macos.dmg**: the app alone, for when it's signed with a Network Extension entitlement (see docs/signing.md).
+          - **SmartVPN-$VERSION-ios-unsigned.ipa**: the iOS app, to sign for ad hoc install (see docs/signing.md).
           - **vpnprobe-$VERSION-macos.pkg**: installs the \`vpnprobe\` command to /usr/local/bin (universal, Apple silicon and Intel). The PKG isn't notarized, so open it with right-click > Open the first time.
           - **vpnprobe-$VERSION-macos-universal.zip**: the same command as a bare binary.
           - **ProbeCore-$VERSION.xcframework.zip**: the probe engine for the macOS and iOS apps.

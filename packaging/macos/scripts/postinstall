@@ -1,0 +1,6 @@
+#!/bin/sh
+chown root:wheel /Library/PrivilegedHelperTools/smartvpnd /Library/LaunchDaemons/dev.smartvpn.daemon.plist
+chmod 755 /Library/PrivilegedHelperTools/smartvpnd
+chmod 644 /Library/LaunchDaemons/dev.smartvpn.daemon.plist
+launchctl bootstrap system /Library/LaunchDaemons/dev.smartvpn.daemon.plist
+exit 0
