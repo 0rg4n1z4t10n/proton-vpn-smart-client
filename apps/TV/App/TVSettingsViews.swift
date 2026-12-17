@@ -52,7 +52,8 @@ struct TVConnectionSettingsView: View {
                 .pickerStyle(.navigationLink)
             }
             Section("Everything else goes to") {
-                TVSelectionEditor(selection: $draft.defaultSelection)
+                TVSelectionEditor(selection: $draft.defaultSelection,
+                                  directNote: "Only your domain sets use the VPN. Everything else goes straight to your network, and only the sets' names are looked up through the tunnel.")
             }
             Section {
                 Button("Save") {
@@ -78,12 +79,22 @@ struct TVSelectionEditor: View {
     @Binding var selection: Selection
     @State private var results: [ProbeLine] = []
     @State private var probing = false
+    /// What "No VPN" means where this editor is used.
+    var directNote = "This traffic goes straight to your network, outside the VPN."
 
     var body: some View {
         Picker("Choose", selection: $selection.mode) {
             ForEach(SelectionMode.allCases) { Text($0.label).tag($0) }
         }
         .pickerStyle(.navigationLink)
+        if selection.mode == .direct {
+            Text(directNote).font(.callout).foregroundStyle(.secondary).focusable()
+        } else {
+            serverPickers
+        }
+    }
+
+    @ViewBuilder private var serverPickers: some View {
         Picker("Country", selection: Binding(get: { selection.country ?? "" }, set: { selection.country = $0.isEmpty ? nil : $0; selection.city = nil; selection.server = nil })) {
             Text("Choose…").tag("")
             ForEach(model.countries, id: \.self) { c in
@@ -196,7 +207,7 @@ struct TVDomainSetsView: View {
                                                           selection: Selection(mode: .probe, country: nil, probe: ProbeSpec()), enabled: true))
                 }
             } footer: {
-                Text("Names in a set, and their subdomains, resolve through the set's server, and connections to the addresses they resolve to go out there too. Everything else uses the default route. Apps that use their own encrypted DNS bypass this.")
+                Text("Names in a set, and their subdomains, resolve through the set's server, or outside the VPN when the set is set to No VPN, and connections to the addresses they resolve to go the same way. Everything else uses the default route. Apps that use their own encrypted DNS bypass this.")
             }
         }
         .navigationTitle("Domain sets")
