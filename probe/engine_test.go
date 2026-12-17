@@ -244,3 +244,35 @@ func TestAggregate(t *testing.T) {
 		}
 	}
 }
+
+func TestProtocolFilter(t *testing.T) {
+	ls := servers("CH#1", "CH#2", "CH#3")
+	// CH#1 lists OpenVPN with its own entry and ports, CH#2 says it has no
+	// OpenVPN, CH#3 lists no per-protocol entries (every protocol on EntryIP).
+	ls[0].Servers[0].EntryPerProtocol = map[string]*proton.ProtocolEntry{"OpenVPNUDP": {IPv4: "192.0.2.9", Ports: []int{1194, 80}}}
+	ls[1].Servers[0].EntryPerProtocol = map[string]*proton.ProtocolEntry{"OpenVPNUDP": nil}
+	if _, err := ProtocolKey("pptp"); err == nil {
+		t.Fatal("pptp accepted")
+	}
+	m := Match(ls, Filter{Protocol: "openvpn-udp"})
+	if len(m) != 2 || m[0].Name != "CH#1" || m[1].Name != "CH#3" {
+		t.Fatalf("matched %v", m)
+	}
+	f := newFakeNet(t, map[string]behavior{"CH#1": {}, "CH#3": {}})
+	res, err := (&Engine{Connector: f}).Run(context.Background(), Spec{
+		Filter: Filter{Protocol: "OpenVPN-UDP"}, Request: Request{URL: "http://probe.test/"}, Sample: Sample{Percent: 100},
+	}, ls, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]*Entry{}
+	for _, s := range res.Servers {
+		entries[s.Name] = s.Connect
+	}
+	if e := entries["CH#1"]; e == nil || e.IP != "192.0.2.9" || len(e.Ports) != 2 || e.Protocol != "openvpn-udp" {
+		t.Fatalf("CH#1 entry %+v", e)
+	}
+	if e := entries["CH#3"]; e == nil || e.IP != "192.0.2.1" || len(e.Ports) != 0 {
+		t.Fatalf("CH#3 entry %+v", e)
+	}
+}

@@ -113,6 +113,34 @@ type Filter struct {
 	Require []string `json:"require,omitempty"`
 	Exclude []string `json:"exclude,omitempty"`
 	MaxLoad int      `json:"max_load,omitempty"`
+	// Protocol keeps only servers that take connections over this protocol:
+	// wireguard-udp, wireguard-tcp, wireguard-tls, openvpn-udp, openvpn-tcp
+	// or ikev2. The probe itself always goes over WireGuard (see
+	// Spec.Transport) to the same machine, which has the same exit; results
+	// then also give the machine's entry for this protocol.
+	Protocol string `json:"protocol,omitempty"`
+}
+
+// ProtocolKey maps a protocol name to the key Proton's server list uses in
+// EntryPerProtocol ("openvpn-udp" -> "OpenVPNUDP"). "" maps to "".
+func ProtocolKey(name string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "":
+		return "", nil
+	case "wireguard-udp", "wireguard", "wg", "udp":
+		return "WireGuardUDP", nil
+	case "wireguard-tcp", "tcp":
+		return "WireGuardTCP", nil
+	case "wireguard-tls", "stealth", "tls":
+		return "WireGuardTLS", nil
+	case "openvpn-udp", "openvpn":
+		return "OpenVPNUDP", nil
+	case "openvpn-tcp":
+		return "OpenVPNTCP", nil
+	case "ikev2":
+		return "IKEv2", nil
+	}
+	return "", fmt.Errorf("unknown protocol %q (want wireguard-udp, wireguard-tcp, wireguard-tls, openvpn-udp, openvpn-tcp or ikev2)", name)
 }
 
 // Spec is one complete probe.
@@ -155,6 +183,9 @@ func (s *Spec) Normalize() error {
 	}
 	if s.Sample.Percent < 0 || s.Sample.Percent > 100 {
 		return fmt.Errorf("probe %q: percent must be between 0 and 100", s.Name)
+	}
+	if _, err := ProtocolKey(s.Filter.Protocol); err != nil {
+		return fmt.Errorf("probe %q: %w", s.Name, err)
 	}
 	switch s.Sample.Strategy {
 	case "":

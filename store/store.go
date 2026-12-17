@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
 )
@@ -22,6 +23,9 @@ type State struct {
 	Keys       map[string]*Key `json:"keys,omitempty"`
 	MaxTier    *int            `json:"max_tier,omitempty"`
 	AppVersion string          `json:"app_version,omitempty"`
+	// CertificateNotBefore is the earliest time the next certificate request
+	// may go to Proton, so pacing holds across runs.
+	CertificateNotBefore time.Time `json:"certificate_not_before,omitzero"`
 }
 
 // Key is a WireGuard key and the certificate Proton issued for it.

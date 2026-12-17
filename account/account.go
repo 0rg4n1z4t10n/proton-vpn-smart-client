@@ -72,6 +72,7 @@ func Open(api *proton.Client, st store.Store) (*Account, error) {
 	if s.Session != nil {
 		api.SetSession(s.Session)
 	}
+	api.SetCertificateNotBefore(s.CertificateNotBefore)
 	api.OnSessionChange = func(sess *proton.Session) {
 		// Only persist refreshed tokens of a full session; login saves its
 		// own result and logout clears the store.
@@ -195,17 +196,25 @@ func (a *Account) ReadyKey(ctx context.Context, purpose string) ([32]byte, error
 	cert, certKey := sk.Certificate, sk.CertificateKey
 	a.mu.Unlock()
 
-	if cert == nil || certKey != pem || needsRefresh(cert, a.Now()) {
+	now := a.Now()
+	if cert == nil || certKey != pem || needsRefresh(cert, now) {
 		c, err := a.API.RequestCertificate(ctx, k, DeviceName+"-"+purpose, CertificateMinutes, nil)
-		if err != nil {
-			return [32]byte{}, fmt.Errorf("registering the WireGuard key: %w", err)
-		}
 		a.mu.Lock()
-		sk.Certificate, sk.CertificateKey = c, pem
-		err = a.Store.Save(a.state)
+		a.state.CertificateNotBefore = a.API.CertificateNotBefore()
+		if err == nil {
+			sk.Certificate, sk.CertificateKey = c, pem
+		}
+		serr := a.Store.Save(a.state)
 		a.mu.Unlock()
-		if err != nil {
-			return [32]byte{}, err
+		var rl *proton.RateLimitError
+		switch {
+		case errors.As(err, &rl) && cert != nil && certKey == pem && now.Before(CertificateExpires(cert).Add(-time.Minute)):
+			// Proton asked to wait; the current certificate is still good,
+			// so keep using it and renew on a later run.
+		case err != nil:
+			return [32]byte{}, fmt.Errorf("registering the WireGuard key: %w", err)
+		case serr != nil:
+			return [32]byte{}, serr
 		}
 	}
 	return k.X25519PrivateKey(), nil

@@ -167,6 +167,7 @@ func (sf *specFlags) add(fs *flag.FlagSet) {
 	fs.Var((*listFlag)(&s.Filter.Require), "require", "required features: "+strings.Join(probe.FeatureNames(), ", "))
 	fs.Var((*listFlag)(&s.Filter.Exclude), "exclude", "excluded features")
 	fs.IntVar(&s.Filter.MaxLoad, "max-load", 0, "skip servers above this load (percent)")
+	fs.StringVar(&s.Filter.Protocol, "protocol", "", "only servers that take this protocol: wireguard-udp, wireguard-tcp, wireguard-tls, openvpn-udp, openvpn-tcp or ikev2 (the probe still runs over WireGuard to the same machine)")
 
 	fs.StringVar(&s.Request.URL, "url", "", "URL to request through each server")
 	fs.StringVar(&s.Request.Method, "X", "", "HTTP method (default GET)")
@@ -290,6 +291,9 @@ func (sf *specFlags) build(fs *flag.FlagSet) (probe.Spec, error) {
 	}
 	if over("max-load") {
 		base.Filter.MaxLoad = s.Filter.MaxLoad
+	}
+	if over("protocol") {
+		base.Filter.Protocol = s.Filter.Protocol
 	}
 	if over("url") {
 		base.Request.URL = s.Request.URL
@@ -505,7 +509,15 @@ func printResult(w io.Writer, res *probe.Result) {
 		if res.Best.Value != nil {
 			fmt.Fprintf(w, ", %s %s", res.Metric, metricString(res.Metric, *res.Best.Value))
 		}
-		fmt.Fprintf(w, ", entry %s\n", res.Best.EntryIP)
+		if c := res.Best.Connect; c != nil {
+			fmt.Fprintf(w, ", %s entry %s", c.Protocol, c.IP)
+			if len(c.Ports) > 0 {
+				fmt.Fprintf(w, " ports %s", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(c.Ports)), ","), "[]"))
+			}
+			fmt.Fprintln(w)
+		} else {
+			fmt.Fprintf(w, ", entry %s\n", res.Best.EntryIP)
+		}
 	}
 }
 

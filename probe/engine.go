@@ -61,14 +61,16 @@ type Attempt struct {
 
 // ServerResult is what one server scored.
 type ServerResult struct {
-	Rank      int       `json:"rank"`
-	Name      string    `json:"name"`
-	ID        string    `json:"id"`
-	Country   string    `json:"country"`
-	City      string    `json:"city,omitempty"`
-	EntryIP   string    `json:"entry_ip"`
-	Domain    string    `json:"domain,omitempty"`
-	Load      int       `json:"load"`
+	Rank    int    `json:"rank"`
+	Name    string `json:"name"`
+	ID      string `json:"id"`
+	Country string `json:"country"`
+	City    string `json:"city,omitempty"`
+	EntryIP string `json:"entry_ip"`
+	Domain  string `json:"domain,omitempty"`
+	Load    int    `json:"load"`
+	// Connect is the machine's entry for Filter.Protocol, when one was set.
+	Connect   *Entry    `json:"connect_entry,omitempty"`
 	Score     float64   `json:"proton_score"`
 	Handshake Duration  `json:"handshake,omitempty"`
 	Attempts  []Attempt `json:"attempts,omitempty"`
@@ -96,6 +98,14 @@ type Result struct {
 	Best     *ServerResult  `json:"best,omitempty"`
 	Started  time.Time      `json:"started"`
 	Took     Duration       `json:"took"`
+}
+
+// Entry is where a client connects to a machine over a protocol. Ports is
+// empty when Proton lists no override; use the protocol's default ports.
+type Entry struct {
+	Protocol string `json:"protocol"`
+	IP       string `json:"ip"`
+	Ports    []int  `json:"ports,omitempty"`
 }
 
 // Engine runs probes.
@@ -198,10 +208,10 @@ func failed(ls proton.LogicalServer, err error) ServerResult {
 }
 
 // pickPhysical chooses one online machine behind a logical server.
-func pickPhysical(ls proton.LogicalServer, rng *rand.Rand, mu *sync.Mutex) (proton.PhysicalServer, bool) {
+func pickPhysical(ls proton.LogicalServer, proto string, rng *rand.Rand, mu *sync.Mutex) (proton.PhysicalServer, bool) {
 	var online []proton.PhysicalServer
 	for _, p := range ls.Servers {
-		if p.Status == 1 && p.EntryIP != "" && p.X25519PublicKey != "" {
+		if probeable(p, proto) {
 			online = append(online, p)
 		}
 	}
@@ -218,12 +228,20 @@ var rngMu sync.Mutex
 func (e *Engine) probeServer(ctx context.Context, spec *Spec, ls proton.LogicalServer, rng *rand.Rand, check *compiledCheck, m metric) ServerResult {
 	r := failed(ls, errors.New(""))
 	r.Error = ""
-	phys, ok := pickPhysical(ls, rng, &rngMu)
+	proto, _ := ProtocolKey(spec.Filter.Protocol)
+	phys, ok := pickPhysical(ls, proto, rng, &rngMu)
 	if !ok {
 		r.Error = "no online machine with a WireGuard key"
+		if proto != "" {
+			r.Error += " that also takes " + spec.Filter.Protocol
+		}
 		return r
 	}
 	r.EntryIP, r.Domain = phys.EntryIP, phys.Domain
+	if proto != "" {
+		ip, ports, _ := phys.EntryFor(proto)
+		r.Connect = &Entry{Protocol: strings.ToLower(spec.Filter.Protocol), IP: ip, Ports: ports}
+	}
 	r.candidate = Candidate{Logical: ls, Physical: phys}
 
 	link, err := e.Connector.Connect(ctx, r.candidate, spec)

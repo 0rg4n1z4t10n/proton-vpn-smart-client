@@ -36,9 +36,13 @@ func Match(servers []proton.LogicalServer, f Filter) []proton.LogicalServer {
 	exc := featureMask(f.Exclude)
 	// Secure Core and Tor change the route; leave them out unless asked for.
 	exc |= (proton.FeatureSecureCore | proton.FeatureTor) &^ req
+	proto, _ := ProtocolKey(f.Protocol)
 	var out []proton.LogicalServer
 	for _, s := range servers {
 		if !s.Online() {
+			continue
+		}
+		if proto != "" && !slices.ContainsFunc(s.Servers, func(p proton.PhysicalServer) bool { return probeable(p, proto) }) {
 			continue
 		}
 		if len(f.Servers) > 0 && !slices.ContainsFunc(f.Servers, func(n string) bool { return strings.EqualFold(n, s.Name) }) {
@@ -122,4 +126,17 @@ func SampleServers(pool []proton.LogicalServer, s Sample, rng *rand.Rand) []prot
 		rng.Shuffle(len(c), func(i, j int) { c[i], c[j] = c[j], c[i] })
 	}
 	return c[:k]
+}
+
+// probeable reports whether a machine is online, can be probed over
+// WireGuard and, when proto is set, takes connections over that protocol.
+func probeable(p proton.PhysicalServer, proto string) bool {
+	if p.Status != 1 || p.EntryIP == "" || p.X25519PublicKey == "" {
+		return false
+	}
+	if proto == "" {
+		return true
+	}
+	_, _, ok := p.EntryFor(proto)
+	return ok
 }

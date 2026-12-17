@@ -9,6 +9,8 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"testing"
+	"time"
 
 	"filippo.io/edwards25519"
 )
@@ -94,6 +96,92 @@ type CertificateFeatures struct {
 // RequestCertificate registers the key with Proton so VPN servers accept its
 // WireGuard handshakes. durationMinutes must be at least a day (1440).
 func (c *Client) RequestCertificate(ctx context.Context, k *KeyPair, deviceName string, durationMinutes int, f *CertificateFeatures) (*Certificate, error) {
+	c.certMu.Lock()
+	defer c.certMu.Unlock()
+	if wait := time.Until(c.certNotBefore); wait > 0 {
+		if wait > CertificateMaxWait {
+			return nil, &RateLimitError{Until: c.certNotBefore}
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, ctx.Err()
+		case <-t.C:
+		}
+	}
+	cert, err := c.requestCertificate(ctx, k, deviceName, durationMinutes, f)
+	now := time.Now()
+	if wait, limited := RateLimited(err); limited {
+		if wait <= 0 {
+			wait = CertificateBackoff << min(c.certFails, 7)
+		}
+		wait = min(wait, CertificateMaxBackoff)
+		c.certFails++
+		c.certNotBefore = now.Add(wait)
+		return nil, &RateLimitError{Until: c.certNotBefore, Err: err}
+	}
+	c.certFails = 0
+	c.certNotBefore = now.Add(CertificateGap)
+	return cert, err
+}
+
+// Certificate pacing. Every request for a WireGuard certificate (one per key
+// and session) waits CertificateGap after the previous one, and when Proton
+// answers "too many requests" the client waits as long as Proton's
+// Retry-After says, or backs off from CertificateBackoff, doubling up to
+// CertificateMaxBackoff. A request that would wait longer than
+// CertificateMaxWait fails at once with a *RateLimitError instead.
+var (
+	CertificateGap        = defaultCertificateGap()
+	CertificateBackoff    = 30 * time.Second
+	CertificateMaxBackoff = 1 * time.Hour
+	CertificateMaxWait    = 30 * time.Second
+)
+
+// defaultCertificateGap is 10s, or nothing in test binaries so tests that
+// register several keys against a stand-in server stay fast. Tests of the
+// pacing itself set CertificateGap.
+func defaultCertificateGap() time.Duration {
+	if testing.Testing() {
+		return 0
+	}
+	return 10 * time.Second
+}
+
+// RateLimitError means Proton asked to wait before the next certificate
+// request; no request was sent, or the one sent was refused.
+type RateLimitError struct {
+	Until time.Time
+	Err   error // Proton's answer, when a request was refused
+}
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("Proton is limiting key registrations; try again after %s", e.Until.Local().Format("15:04:05"))
+}
+
+func (e *RateLimitError) Unwrap() error { return e.Err }
+
+// CertificateNotBefore is the earliest time the next certificate request
+// goes out. Short-lived processes save it and restore it with
+// SetCertificateNotBefore so the pacing holds across runs.
+func (c *Client) CertificateNotBefore() time.Time {
+	c.certMu.Lock()
+	defer c.certMu.Unlock()
+	return c.certNotBefore
+}
+
+// SetCertificateNotBefore restores a saved pacing time. It only moves the
+// time later.
+func (c *Client) SetCertificateNotBefore(t time.Time) {
+	c.certMu.Lock()
+	defer c.certMu.Unlock()
+	if t.After(c.certNotBefore) {
+		c.certNotBefore = t
+	}
+}
+
+func (c *Client) requestCertificate(ctx context.Context, k *KeyPair, deviceName string, durationMinutes int, f *CertificateFeatures) (*Certificate, error) {
 	if durationMinutes < 1440 {
 		durationMinutes = 1440
 	}

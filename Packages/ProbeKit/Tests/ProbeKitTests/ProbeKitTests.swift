@@ -25,6 +25,14 @@ final class ProbeKitTests: XCTestCase {
         XCTAssertEqual(s.sample, 1) // 50% of 2
     }
 
+    func testProtocolFilterEncodes() throws {
+        let spec = ProbeSpec(filter: .init(countries: ["CH"], protocol: "openvpn-udp"), request: .init(url: "https://example.com"))
+        let json = String(decoding: try JSONEncoder().encode(spec), as: UTF8.self)
+        XCTAssertTrue(json.contains("\"protocol\":\"openvpn-udp\""))
+        let s = try ProbeKit.sampleSize(spec: spec, serversJSON: servers)
+        XCTAssertEqual(s.matching, 2) // no per-protocol entries: every protocol on EntryIP
+    }
+
     func testRunReportsEachServer() async throws {
         // The keys are invalid, so every server fails, but the run must come
         // back ranked with an error per server.

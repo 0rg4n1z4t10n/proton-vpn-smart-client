@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -83,5 +84,65 @@ func TestReadyKeyAndCache(t *testing.T) {
 	}
 	if a.SignedIn() {
 		t.Fatal("still signed in")
+	}
+}
+
+func TestReadyKeyWhenRateLimited(t *testing.T) {
+	var certs, limit atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/vpn/v1/certificate" {
+			return
+		}
+		certs.Add(1)
+		if limit.Load() > 0 {
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+			w.Write([]byte(`{"Code":2028,"Error":"Too many requests"}`))
+			return
+		}
+		w.Write([]byte(`{"Code":1000,"Certificate":"c","ExpirationTime":1800600000,"RefreshTime":1800300000}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	st, _ := store.Open(dir, "file")
+	_ = st.Save(&store.State{Session: &proton.Session{UID: "u", AccessToken: "a", RefreshToken: "r"}})
+	open := func() *Account {
+		api := proton.NewClient()
+		api.BaseURL = srv.URL
+		a, err := Open(api, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	now := time.Unix(1_800_000_000, 0)
+	a := open()
+	a.Now = func() time.Time { return now }
+	if _, err := a.ReadyKey(context.Background(), KeyProbe); err != nil {
+		t.Fatal(err)
+	}
+
+	// Past RefreshTime but before expiry, Proton says to wait an hour: the
+	// current certificate keeps working.
+	limit.Store(1)
+	now = now.Add(400_000 * time.Second)
+	if _, err := a.ReadyKey(context.Background(), KeyProbe); err != nil {
+		t.Fatalf("want the current certificate to be used, got %v", err)
+	}
+	if certs.Load() != 2 {
+		t.Fatalf("%d requests", certs.Load())
+	}
+
+	// A new run sees the saved wait and doesn't ask Proton at all, and a key
+	// with no certificate yet fails with the time to come back.
+	b := open()
+	b.Now = a.Now
+	_, err := b.ReadyKey(context.Background(), KeyConnection)
+	var rl *proton.RateLimitError
+	if !errors.As(err, &rl) || time.Until(rl.Until) < 50*time.Minute {
+		t.Fatalf("got %v", err)
+	}
+	if certs.Load() != 2 {
+		t.Fatalf("a request went out during the wait: %d", certs.Load())
 	}
 }

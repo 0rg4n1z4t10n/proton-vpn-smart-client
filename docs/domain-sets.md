@@ -84,7 +84,10 @@ A probe:
 - **filter**: `countries` (exit country codes), `cities`, `servers`
   (names), `require` and `exclude` (features such as `p2p`, `streaming`,
   `tor`, `secure-core`, `ipv6`), `max_load` (percent), `max_tier`. By default only
-  servers your plan can use are considered.
+  servers your plan can use are considered. `protocol` keeps only servers
+  that take `wireguard-udp`, `wireguard-tcp`, `wireguard-tls`, `openvpn-udp`,
+  `openvpn-tcp` or `ikev2`; the probe still runs over WireGuard to the same
+  machine, and results include its entry address for that protocol.
 - **request**: `url` (required), `method`, `headers` (`{"Name": ["value"]}`),
   `body`, `timeout`, `insecure`, `follow_redirects`.
 - **check**: what makes an answer pass. `status` (`"200"`, `"2xx"`,

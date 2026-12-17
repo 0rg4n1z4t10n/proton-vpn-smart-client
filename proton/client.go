@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,38 @@ type APIError struct {
 	Code       int             `json:"Code"`
 	Message    string          `json:"Error"`
 	Details    json.RawMessage `json:"Details,omitempty"`
+	// RetryAfter is the wait the server asked for in its Retry-After header,
+	// or zero.
+	RetryAfter time.Duration `json:"-"`
+}
+
+// RateLimited reports whether err is Proton asking the client to slow down
+// (HTTP 429, or 503 with Retry-After), and how long it asked to wait (zero
+// when it didn't say).
+func RateLimited(err error) (time.Duration, bool) {
+	var e *APIError
+	if !errors.As(err, &e) {
+		return 0, false
+	}
+	if e.HTTPStatus == http.StatusTooManyRequests || (e.HTTPStatus == http.StatusServiceUnavailable && e.RetryAfter > 0) {
+		return e.RetryAfter, true
+	}
+	return 0, false
+}
+
+// parseRetryAfter reads a Retry-After header: seconds or an HTTP date.
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }
 
 func (e *APIError) Error() string {
@@ -69,6 +102,11 @@ type Client struct {
 	// OnSessionChange is called after tokens are refreshed or replaced so the
 	// caller can persist them.
 	OnSessionChange func(*Session)
+
+	// Certificate requests are paced; see RequestCertificate.
+	certMu        sync.Mutex
+	certNotBefore time.Time
+	certFails     int
 }
 
 // NewClient returns a client with sane defaults.
@@ -162,6 +200,7 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body, out any,
 	_ = json.Unmarshal(data, &env)
 	if resp.StatusCode >= 400 || (env.Code != 0 && env.Code != CodeOK && env.Code != CodeMultiOK) {
 		env.HTTPStatus = resp.StatusCode
+		env.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 		if env.Message == "" {
 			env.Message = http.StatusText(resp.StatusCode)
 		}

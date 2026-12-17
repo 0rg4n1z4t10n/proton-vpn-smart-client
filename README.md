@@ -108,6 +108,17 @@ What sign-in needs from you:
   link, and after you finish it there you run the printed command again with
   `-hv-token`.
 
+Add `-protocol openvpn-udp` (or `openvpn-tcp`, `ikev2`, `wireguard-tls`...) to
+pick among servers that take that protocol. Probes always travel over
+WireGuard to the same machine, so the exit is the same, and the result shows
+the machine's entry address for the protocol you chose.
+
+Keys are made once and kept. Each key's certificate is reused until Proton
+says to renew it, requests to Proton are spaced at least 10 seconds apart, and
+when Proton answers "too many requests" the tool waits as long as Proton asks
+(or backs off, doubling up to an hour) and keeps using a still-valid
+certificate meanwhile.
+
 `vpnprobe` registers its own WireGuard key for probing, separate from the key
 an app uses for the live connection, because a server treats one key as one
 peer: probing the connected server with the connection's key would take over

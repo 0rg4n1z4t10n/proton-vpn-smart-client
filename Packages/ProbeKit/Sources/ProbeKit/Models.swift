@@ -15,15 +15,22 @@ public struct ProbeSpec: Codable, Equatable, Sendable {
         public var require: [String]?
         public var exclude: [String]?
         public var maxLoad: Int?
+        /// Only servers that take this protocol: wireguard-udp, wireguard-tcp,
+        /// wireguard-tls, openvpn-udp, openvpn-tcp or ikev2. The probe still
+        /// runs over WireGuard to the same machine; results carry its entry
+        /// for this protocol in `connect`.
+        public var `protocol`: String?
 
         public init(countries: [String]? = nil, cities: [String]? = nil, servers: [String]? = nil,
-                    maxTier: Int? = nil, require: [String]? = nil, exclude: [String]? = nil, maxLoad: Int? = nil) {
+                    maxTier: Int? = nil, require: [String]? = nil, exclude: [String]? = nil, maxLoad: Int? = nil,
+                    protocol: String? = nil) {
             self.countries = countries; self.cities = cities; self.servers = servers
             self.maxTier = maxTier; self.require = require; self.exclude = exclude; self.maxLoad = maxLoad
+            self.protocol = `protocol`
         }
 
         enum CodingKeys: String, CodingKey {
-            case countries, cities, servers, require, exclude
+            case countries, cities, servers, require, exclude, `protocol`
             case maxTier = "max_tier", maxLoad = "max_load"
         }
     }
@@ -141,10 +148,20 @@ public struct ServerResult: Codable, Equatable, Sendable {
     public var value: Double?
     public var ok: Bool
     public var error: String?
+    /// The machine's entry for the filter's protocol, when one was set.
+    public var connect: Entry?
+
+    /// Where to connect to a machine over a protocol. Empty ports mean the
+    /// protocol's default ports.
+    public struct Entry: Codable, Equatable, Sendable {
+        public var `protocol`: String
+        public var ip: String
+        public var ports: [Int]?
+    }
 
     enum CodingKeys: String, CodingKey {
         case rank, name, country, city, load, passed, value, ok, error
-        case entryIP = "entry_ip", passRate = "pass_rate"
+        case entryIP = "entry_ip", passRate = "pass_rate", connect = "connect_entry"
     }
 }
 
