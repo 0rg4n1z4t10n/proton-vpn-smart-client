@@ -17,7 +17,7 @@ require (
 	github.com/cloudflare/circl v1.1.0 // indirect
 	github.com/cronokirby/saferith v0.33.0 // indirect
 	github.com/google/btree v1.1.2 // indirect
-	github.com/klauspost/compress v1.17.4 // indirect
+	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	golang.org/x/net v0.39.0 // indirect
 	golang.org/x/sys v0.32.0 // indirect
