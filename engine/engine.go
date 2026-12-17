@@ -36,6 +36,15 @@ type Options struct {
 	// ProbeWithMainKey probes with the connection's key instead of a
 	// separate one. Only for tests against servers that know one key.
 	ProbeWithMainKey bool
+	// Routes adds and removes host routes for single addresses, so direct
+	// domain sets skip the tunnel (or, when only domain sets use the VPN,
+	// so their addresses enter it). See Plan. Without it, direct sets'
+	// traffic is dropped when it reaches the tunnel.
+	Routes RouteHook
+	// SystemResolvers returns the network's own DNS servers. Prepare calls
+	// it before the host takes over DNS; direct names are resolved with
+	// them. The default reads /etc/resolv.conf.
+	SystemResolvers func() []netip.AddrPort
 }
 
 // Engine is the VPN core. One engine runs inside each host: the packet
@@ -52,9 +61,15 @@ type Engine struct {
 	pkey  *proton.KeyPair
 	logic []proton.LogicalServer
 	logAt time.Time
+	// resolvers are the network's DNS servers, read by Prepare.
+	resolvers []netip.AddrPort
 
 	run *running
 }
+
+// Plan says how the host should set up routes and DNS for the current
+// settings. Hosts read it before they connect.
+func (e *Engine) Plan() NetworkPlan { return e.Settings().Plan() }
 
 // running is the state of a connected engine.
 type running struct {
@@ -63,6 +78,7 @@ type running struct {
 	dev      tun.Device
 	offset   int
 	router   *Router
+	direct   *directSink
 	sessions map[string]*session
 	paths    map[string]*path
 	since    time.Time
@@ -170,7 +186,7 @@ func (e *Engine) SetSettings(ctx context.Context, s Settings) error {
 	if r == nil {
 		return nil
 	}
-	if old.Transport != s.Transport || old.Port != s.Port || old.AllowIPv6 != s.AllowIPv6 || old.NetShieldLevel != s.NetShieldLevel {
+	if old.Transport != s.Transport || old.Port != s.Port || old.AllowIPv6 != s.AllowIPv6 || old.NetShieldLevel != s.NetShieldLevel || old.Protocol != s.Protocol || !samePlan(old.Plan(), s.Plan()) {
 		// Every session changes; the host reconnects.
 		return ErrReconnectNeeded
 	}
@@ -320,7 +336,29 @@ func (e *Engine) ensureAccount(ctx context.Context) error {
 // Prepare checks the account, renews the certificate and loads the server
 // list. Hosts call it before they take over the system's routes and DNS, so
 // these API calls still use the normal network.
-func (e *Engine) Prepare(ctx context.Context) error { return e.ensureAccount(ctx) }
+func (e *Engine) Prepare(ctx context.Context) error {
+	e.readResolvers()
+	return e.ensureAccount(ctx)
+}
+
+func (e *Engine) readResolvers() {
+	get := e.opts.SystemResolvers
+	if get == nil {
+		get = systemResolvers
+	}
+	var rs []netip.AddrPort
+	for _, a := range get() {
+		if !isTunnelDNS(a.Addr()) {
+			rs = append(rs, a)
+		}
+	}
+	if len(rs) == 0 {
+		return
+	}
+	e.mu.Lock()
+	e.resolvers = rs
+	e.mu.Unlock()
+}
 
 // ErrSignedOut means no usable Proton session.
 var ErrSignedOut = errors.New("not signed in")
@@ -426,7 +464,24 @@ func (e *Engine) Connect(ctx context.Context, dev tun.Device, offset int) error 
 	rctx, cancel := context.WithCancel(context.Background())
 	r := &running{ctx: rctx, cancel: cancel, dev: dev, offset: offset, sessions: map[string]*session{}, paths: map[string]*path{}, since: time.Now()}
 	r.router = newRouter(func(p []byte) { e.writeTun(r, p) }, s.AllowIPv6)
+	r.router.routeHook = e.routeHook()
 	r.router.setDomainSets(s.DomainSets)
+	e.mu.Lock()
+	resolvers := e.resolvers
+	e.mu.Unlock()
+	if len(resolvers) == 0 {
+		e.readResolvers()
+		e.mu.Lock()
+		resolvers = e.resolvers
+		e.mu.Unlock()
+	}
+	if len(resolvers) == 0 {
+		resolvers = fallbackResolvers
+		if s.Default.Mode == ModeDirect || anyDirect(s) {
+			e.logf("no network DNS servers found; direct names use %v", resolvers)
+		}
+	}
+	r.direct = newDirectSink(rctx, resolvers, e.opts.Protect, r.router.Inbound, e.logf)
 
 	if err := e.setPath(ctx, r, "", s.Default, false); err != nil {
 		cancel()
@@ -456,6 +511,32 @@ func (e *Engine) Disconnect() {
 	}
 	r.cancel()
 	e.closeSessions(r)
+	if rs := r.router.routedAddrs(); len(rs) > 0 {
+		r.router.applyRoutes(nil, rs)
+	}
+}
+
+func anyDirect(s Settings) bool {
+	for _, d := range s.DomainSets {
+		if d.Enabled && d.Selection.Mode == ModeDirect {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) routeHook() RouteHook {
+	h := e.opts.Routes
+	if h == nil {
+		return nil
+	}
+	return func(add, remove []netip.Addr) error {
+		err := h(add, remove)
+		if err != nil {
+			e.logf("host routes (+%d -%d): %v", len(add), len(remove), err)
+		}
+		return err
+	}
 }
 
 // Wait blocks until the engine's goroutines end after Disconnect or a
@@ -661,6 +742,21 @@ func (e *Engine) setPath(ctx context.Context, r *running, set string, sel Select
 		p.busy = false
 		e.mu.Unlock()
 	}()
+
+	if sel.Mode == ModeDirect {
+		r.router.setPath(set, r.direct)
+		r.router.setDirect(set, true)
+		e.mu.Lock()
+		old := p.sess
+		p.sess, p.err, p.results = nil, "", nil
+		e.mu.Unlock()
+		if old != nil {
+			e.release(r, old, 30*time.Second)
+		}
+		e.logf("%q now skips the VPN", set)
+		return nil
+	}
+	defer r.router.setDirect(set, false)
 
 	fail := func(err error) error {
 		e.mu.Lock()

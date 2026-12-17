@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
@@ -113,4 +114,18 @@ func (w *wgDevice) Stats() (rx, tx uint64, last time.Time) {
 		return
 	}
 	return parseStats(s)
+}
+
+// ControlFor turns a ProtectSocket into a net.Dialer Control function.
+func ControlFor(protect ProtectSocket) func(network, address string, rc syscall.RawConn) error {
+	return func(_, _ string, rc syscall.RawConn) error {
+		var st int
+		if err := rc.Control(func(fd uintptr) { st = protect(int(fd)) }); err != nil {
+			return err
+		}
+		if st < 0 {
+			return errors.New("could not protect socket")
+		}
+		return nil
+	}
 }

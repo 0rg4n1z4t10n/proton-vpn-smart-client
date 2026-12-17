@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/engine"
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
 )
@@ -36,6 +39,10 @@ type system struct {
 	dev      tun.Device
 	name     string
 	ipv6     bool
+	plan     engine.NetworkPlan
+	// The physical network's gateways, read before the tunnel's routes go
+	// in; direct domain sets' host routes lead to them.
+	gw4, gw6 string
 }
 
 func newSystem(logf func(string, ...any)) *system {
@@ -151,7 +158,7 @@ func run(name string, args ...string) error {
 }
 
 // up creates the utun interface and gives it the tunnel addresses.
-func (s *system) up(allowIPv6 bool, tr tunnel.Transport) (tun.Device, error) {
+func (s *system) up(allowIPv6 bool, tr tunnel.Transport, plan engine.NetworkPlan) (tun.Device, error) {
 	if _, err := s.refreshPhysical(); err != nil {
 		return nil, fmt.Errorf("no network: %w", err)
 	}
@@ -177,29 +184,99 @@ func (s *system) up(allowIPv6 bool, tr tunnel.Transport) (tun.Device, error) {
 	if err := run("/sbin/ifconfig", name, "inet6", v6, "prefixlen", "128"); err != nil {
 		s.logf("ipv6 address: %v", err)
 	}
+	gw4, gw6 := defaultGateway("-inet"), defaultGateway("-inet6")
 	s.mu.Lock()
-	s.dev, s.name, s.ipv6 = dev, name, allowIPv6
+	s.dev, s.name, s.ipv6, s.plan, s.gw4, s.gw6 = dev, name, allowIPv6, plan, gw4, gw6
 	s.mu.Unlock()
 	s.logf("created %s (mtu %d) over %s", name, mtu, s.physicalName())
 	return dev, nil
 }
 
-// routeAndDNS sends all traffic into the tunnel and points DNS at it.
-func (s *system) routeAndDNS() error {
-	s.mu.Lock()
-	name := s.name
-	s.mu.Unlock()
-	for _, n := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
-		if err := run("/sbin/route", "-q", "-n", "add", "-inet", n, "-interface", name); err != nil {
-			return err
+var gatewayRE = regexp.MustCompile(`(?m)^\s*gateway:\s*(\S+)`)
+
+// defaultGateway returns the gateway of the default route for a family
+// ("-inet" or "-inet6"), with the interface scope for link-local IPv6.
+func defaultGateway(family string) string {
+	out, err := exec.Command("/sbin/route", "-n", "get", family, "default").Output()
+	if err != nil {
+		return ""
+	}
+	m := gatewayRE.FindSubmatch(out)
+	if m == nil {
+		return ""
+	}
+	gw := string(m[1])
+	if family == "-inet6" && strings.HasPrefix(gw, "fe80:") && !strings.Contains(gw, "%") {
+		if i := ifaceRE.FindSubmatch(out); i != nil {
+			gw += "%" + string(i[1])
 		}
 	}
-	for _, n := range []string{"::/1", "8000::/1"} {
-		if err := run("/sbin/route", "-q", "-n", "add", "-inet6", n, "-interface", name); err != nil {
-			s.logf("ipv6 route: %v", err)
+	if strings.HasPrefix(gw, "link#") {
+		return ""
+	}
+	return gw
+}
+
+// routeAndDNS points routes and DNS at the tunnel. With a full tunnel,
+// everything goes in; otherwise only the tunnel's DNS address and the
+// host routes the engine adds for domain sets.
+func (s *system) routeAndDNS() error {
+	s.mu.Lock()
+	name, plan := s.name, s.plan
+	s.mu.Unlock()
+	if plan.FullTunnel {
+		for _, n := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
+			if err := run("/sbin/route", "-q", "-n", "add", "-inet", n, "-interface", name); err != nil {
+				return err
+			}
+		}
+		for _, n := range []string{"::/1", "8000::/1"} {
+			if err := run("/sbin/route", "-q", "-n", "add", "-inet6", n, "-interface", name); err != nil {
+				s.logf("ipv6 route: %v", err)
+			}
 		}
 	}
 	return s.setDNS()
+}
+
+// routes adds and removes host routes for single addresses: around the
+// tunnel to the physical gateway with a full tunnel (domain sets that skip
+// the VPN), into it otherwise (domain sets that use it).
+func (s *system) routes(add, remove []netip.Addr) error {
+	s.mu.Lock()
+	name, full, gw4, gw6 := s.name, s.plan.FullTunnel, s.gw4, s.gw6
+	s.mu.Unlock()
+	if name == "" {
+		return nil
+	}
+	var errs []error
+	for _, a := range remove {
+		fam := "-inet"
+		if a.Is6() {
+			fam = "-inet6"
+		}
+		_ = run("/sbin/route", "-q", "-n", "delete", fam, "-host", a.String())
+	}
+	for _, a := range add {
+		fam, gw := "-inet", gw4
+		if a.Is6() {
+			fam, gw = "-inet6", gw6
+		}
+		args := []string{"-q", "-n", "add", fam, "-host", a.String()}
+		switch {
+		case !full:
+			args = append(args, "-interface", name)
+		case gw != "":
+			args = append(args, gw)
+		default:
+			errs = append(errs, fmt.Errorf("no %s gateway for %s", fam, a))
+			continue
+		}
+		if err := run("/sbin/route", args...); err != nil && !strings.Contains(err.Error(), "File exists") {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // down removes DNS and the interface. Routes go with the interface.
@@ -229,15 +306,28 @@ func scutil(script string) (string, error) {
 // everything back, also after a crash.
 const vpnServiceKey = "State:/Network/Service/dev.smartvpn.daemon"
 
-// setDNS points the system's DNS at the tunnel.
+// setDNS points the system's DNS at the tunnel: for every name with a
+// full tunnel, or as a supplemental resolver for the domain sets' names
+// when only they use the VPN.
 func (s *system) setDNS() error {
 	s.mu.Lock()
-	name := s.name
+	name, plan := s.name, s.plan
 	s.mu.Unlock()
-	script := fmt.Sprintf("d.init\nd.add Addresses * %s\nd.add SubnetMasks * 255.255.255.255\nd.add DestAddresses * %s\nd.add InterfaceName %s\nd.add Router %s\nd.add OverridePrimary # 1\nset %s/IPv4\n",
-		tunnel.ClientIPv4, tunnel.DNSv4, name, tunnel.DNSv4, vpnServiceKey)
-	script += fmt.Sprintf("d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * \"\"\nd.add InterfaceName %s\nset %s/DNS\n",
-		tunnel.DNSv4, name, vpnServiceKey)
+	var script string
+	if plan.FullTunnel {
+		script = fmt.Sprintf("d.init\nd.add Addresses * %s\nd.add SubnetMasks * 255.255.255.255\nd.add DestAddresses * %s\nd.add InterfaceName %s\nd.add Router %s\nd.add OverridePrimary # 1\nset %s/IPv4\n",
+			tunnel.ClientIPv4, tunnel.DNSv4, name, tunnel.DNSv4, vpnServiceKey)
+		script += fmt.Sprintf("d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * \"\"\nd.add InterfaceName %s\nset %s/DNS\n",
+			tunnel.DNSv4, name, vpnServiceKey)
+	} else {
+		if len(plan.TunnelDomains) == 0 {
+			return nil
+		}
+		script = fmt.Sprintf("d.init\nd.add Addresses * %s\nd.add SubnetMasks * 255.255.255.255\nd.add DestAddresses * %s\nd.add InterfaceName %s\nset %s/IPv4\n",
+			tunnel.ClientIPv4, tunnel.DNSv4, name, vpnServiceKey)
+		script += fmt.Sprintf("d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * %s\nd.add SupplementalMatchDomainsNoSearch # 1\nd.add InterfaceName %s\nset %s/DNS\n",
+			tunnel.DNSv4, strings.Join(plan.TunnelDomains, " "), name, vpnServiceKey)
+	}
 	if out, err := scutil(script); err != nil {
 		return fmt.Errorf("set DNS: %v: %s", err, out)
 	}

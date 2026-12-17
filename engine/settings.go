@@ -22,6 +22,10 @@ const (
 	// ModeProbe samples a share of the country's servers with an HTTP probe
 	// and uses the best one, re-probing on an interval.
 	ModeProbe SelectionMode = "probe"
+	// ModeDirect skips the VPN. A domain set in this mode goes straight to
+	// the network while everything else uses the VPN; with the default
+	// route in this mode, only the domain sets use the VPN.
+	ModeDirect SelectionMode = "direct"
 )
 
 // ProbeSpec is the HTTP request used to rank servers and how to judge it.
@@ -94,6 +98,7 @@ func (s Selection) Validate() error {
 		if s.Country == "" {
 			return fmt.Errorf("fastest selection needs a country")
 		}
+	case ModeDirect:
 	case ModeProbe:
 		if s.Country == "" {
 			return fmt.Errorf("probe selection needs a country")
@@ -231,4 +236,39 @@ func (s Settings) usesProbe() bool {
 		}
 	}
 	return false
+}
+
+// NetworkPlan tells a host how to set up the system's routes and DNS.
+type NetworkPlan struct {
+	// FullTunnel sends all traffic and DNS to the tunnel; host routes then
+	// take direct sets' addresses around it. Without it, only the tunnel's
+	// DNS address and the host routes for domain sets lead into the
+	// tunnel, and only TunnelDomains are resolved there.
+	FullTunnel    bool     `json:"fullTunnel"`
+	TunnelDomains []string `json:"tunnelDomains,omitempty"`
+}
+
+// Plan returns how hosts route traffic for these settings.
+func (s Settings) Plan() NetworkPlan {
+	p := NetworkPlan{FullTunnel: s.Default.Mode != ModeDirect}
+	if p.FullTunnel {
+		return p
+	}
+	seen := map[string]bool{}
+	for _, d := range s.DomainSets {
+		if !d.Enabled || d.Selection.Mode == ModeDirect {
+			continue
+		}
+		for _, dom := range d.Domains {
+			if n := normalizeDomain(dom); n != "" && !seen[n] {
+				seen[n] = true
+				p.TunnelDomains = append(p.TunnelDomains, n)
+			}
+		}
+	}
+	return p
+}
+
+func samePlan(a, b NetworkPlan) bool {
+	return a.FullTunnel == b.FullTunnel && strings.Join(a.TunnelDomains, ",") == strings.Join(b.TunnelDomains, ",")
 }

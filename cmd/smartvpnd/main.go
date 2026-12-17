@@ -14,8 +14,10 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -31,6 +33,7 @@ var (
 	apiURL    = flag.String("api", "", "Proton API base URL (tests only)")
 	noProtect = flag.Bool("no-protect", false, "don't pin tunnel sockets to the physical interface (tests only)")
 	probeMain = flag.Bool("probe-main-key", false, "probe with the connection's key (tests only)")
+	resolvers = flag.String("resolvers", "", "comma-separated DNS servers for names that skip the VPN (default: the network's own)")
 )
 
 type daemon struct {
@@ -78,8 +81,10 @@ func main() {
 		Logf:     logs.Logf,
 		Logs:     logs,
 		API:      api,
+		Routes:   sys.routes,
 
 		ProbeWithMainKey: *probeMain,
+		SystemResolvers:  resolverList(*resolvers),
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -197,7 +202,7 @@ func (d *daemon) connect(ctx context.Context) error {
 		return err
 	}
 	s := d.eng.Settings()
-	dev, err := d.sys.up(s.AllowIPv6, s.Transport)
+	dev, err := d.sys.up(s.AllowIPv6, s.Transport, s.Plan())
 	if err != nil {
 		d.lastErr = err.Error()
 		return err
@@ -258,4 +263,23 @@ func (d *daemon) watchNetwork(ctx context.Context) {
 		}
 		cancel()
 	}
+}
+
+// resolverList parses -resolvers; empty leaves the engine's default.
+func resolverList(v string) func() []netip.AddrPort {
+	if v == "" {
+		return nil
+	}
+	var out []netip.AddrPort
+	for _, f := range strings.Split(v, ",") {
+		f = strings.TrimSpace(f)
+		if ap, err := netip.ParseAddrPort(f); err == nil {
+			out = append(out, ap)
+		} else if a, err := netip.ParseAddr(f); err == nil {
+			out = append(out, netip.AddrPortFrom(a, 53))
+		} else {
+			log.Fatalf("bad -resolvers entry %q", f)
+		}
+	}
+	return func() []netip.AddrPort { return out }
 }

@@ -29,8 +29,23 @@ type Router struct {
 	pinned  map[netip.Addr]*pin
 	queries map[queryKey]string
 
+	// direct marks the sets (and "" for the default) that skip the VPN.
+	// An address pinned to a set whose direct-ness differs from the
+	// default's needs a host route: outside the tunnel when the default
+	// goes through the VPN, into the tunnel when it doesn't.
+	direct    map[string]bool
+	routed    map[netip.Addr]bool
+	routeHook RouteHook
+	hookMu    sync.Mutex
+
 	now func() time.Time
 }
+
+// RouteHook changes the host's routes for single addresses. Hosts know
+// from the engine's Plan whether the routes lead into the tunnel or around
+// it. It is called before the DNS answer that needs the routes reaches
+// the system, so the first connection already takes the right path.
+type RouteHook func(add, remove []netip.Addr) error
 
 type pin struct {
 	set      string
@@ -55,6 +70,8 @@ func newRouter(write func([]byte), allowIPv6 bool) *Router {
 		paths:     map[string]pathSink{},
 		pinned:    map[netip.Addr]*pin{},
 		queries:   map[queryKey]string{},
+		direct:    map[string]bool{},
+		routed:    map[netip.Addr]bool{},
 		now:       time.Now,
 	}
 }
@@ -71,12 +88,66 @@ func (r *Router) setDomainSets(sets []DomainSet) {
 	}
 	r.mu.Lock()
 	r.matcher = m
+	var remove []netip.Addr
 	for a, p := range r.pinned {
 		if !live[p.set] {
 			delete(r.pinned, a)
+			if r.routed[a] {
+				delete(r.routed, a)
+				remove = append(remove, a)
+			}
 		}
 	}
 	r.mu.Unlock()
+	r.applyRoutes(nil, remove)
+}
+
+// setDirect marks whether a set skips the VPN and fixes the routes of the
+// addresses already pinned to it.
+func (r *Router) setDirect(set string, direct bool) {
+	r.mu.Lock()
+	if r.direct[set] == direct {
+		r.mu.Unlock()
+		return
+	}
+	r.direct[set] = direct
+	var add, remove []netip.Addr
+	for a, p := range r.pinned {
+		need := r.needsRoute(p.set)
+		switch {
+		case need && !r.routed[a]:
+			r.routed[a] = true
+			add = append(add, a)
+		case !need && r.routed[a]:
+			delete(r.routed, a)
+			remove = append(remove, a)
+		}
+	}
+	r.mu.Unlock()
+	r.applyRoutes(add, remove)
+}
+
+func (r *Router) needsRoute(set string) bool { return r.direct[set] != r.direct[""] }
+
+// applyRoutes calls the route hook, one change at a time and in order.
+func (r *Router) applyRoutes(add, remove []netip.Addr) {
+	if r.routeHook == nil || (len(add) == 0 && len(remove) == 0) {
+		return
+	}
+	r.hookMu.Lock()
+	defer r.hookMu.Unlock()
+	_ = r.routeHook(add, remove)
+}
+
+// routedAddrs lists the addresses that have host routes.
+func (r *Router) routedAddrs() []netip.Addr {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]netip.Addr, 0, len(r.routed))
+	for a := range r.routed {
+		out = append(out, a)
+	}
+	return out
 }
 
 // setPath points a domain set at a sink. A nil sink removes it, and the
@@ -143,54 +214,73 @@ func (r *Router) Inbound(pkt []byte) {
 	ip, ok := parseIP(pkt)
 	if ok && ip.proto == protoUDP && isTunnelDNS(ip.src) {
 		if sp, dp, data, ok := udpPorts(ip.payload); ok && sp == 53 {
-			r.learn(dp, data)
+			add, remove := r.learn(dp, data)
+			r.applyRoutes(add, remove)
 		}
 	}
 	r.write(pkt)
 }
 
-func (r *Router) learn(port uint16, msg []byte) {
+// learn pins the addresses in a DNS answer to the set that asked, and
+// returns the host routes to add and remove for them.
+func (r *Router) learn(port uint16, msg []byte) (add, remove []netip.Addr) {
 	_, id, ok := dnsQuestion(msg)
 	if !ok {
-		return
+		return nil, nil
 	}
 	_, answers, ok := dnsAnswers(msg)
 	if !ok {
-		return
+		return nil, nil
 	}
 	now := r.now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	set, known := r.queries[queryKey{port, id}]
 	if !known {
-		return
+		return nil, nil
 	}
 	delete(r.queries, queryKey{port, id})
+	need := r.needsRoute(set)
 	for _, a := range answers {
 		if set == "" {
 			// The latest answer wins: an address a default name resolved to
 			// stops following a domain set.
 			delete(r.pinned, a.addr)
-			continue
+		} else {
+			ttl := time.Duration(a.ttl) * time.Second
+			if ttl < time.Minute {
+				ttl = time.Minute
+			}
+			r.pinned[a.addr] = &pin{set: set, expires: now.Add(ttl), lastUsed: now}
 		}
-		ttl := time.Duration(a.ttl) * time.Second
-		if ttl < time.Minute {
-			ttl = time.Minute
+		switch {
+		case need && !r.routed[a.addr]:
+			r.routed[a.addr] = true
+			add = append(add, a.addr)
+		case !need && r.routed[a.addr]:
+			delete(r.routed, a.addr)
+			remove = append(remove, a.addr)
 		}
-		r.pinned[a.addr] = &pin{set: set, expires: now.Add(ttl), lastUsed: now}
 	}
+	return add, remove
 }
 
 // expire drops pins whose TTL ran out and that have been idle for pinIdle.
 func (r *Router) expire() {
 	now := r.now()
+	var remove []netip.Addr
 	r.mu.Lock()
 	for a, p := range r.pinned {
 		if now.After(p.expires) && now.Sub(p.lastUsed) > pinIdle {
 			delete(r.pinned, a)
+			if r.routed[a] {
+				delete(r.routed, a)
+				remove = append(remove, a)
+			}
 		}
 	}
 	r.mu.Unlock()
+	r.applyRoutes(nil, remove)
 }
 
 // pinnedCount reports how many addresses follow each set.
