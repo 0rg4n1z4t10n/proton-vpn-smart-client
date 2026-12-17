@@ -219,4 +219,3 @@ func (m *domainMatcher) match(name string) string {
 	}
 	return ""
 }
-
