@@ -34,11 +34,20 @@ struct TVConnectionSettingsView: View {
         Form {
             Section("Protocol") {
                 Picker("Protocol", selection: $draft.proto) {
-                    Text("WireGuard").tag("wireguard")
+                    ForEach(VPNProtocol.allCases) { Text($0.label).tag($0.rawValue) }
                 }
                 .pickerStyle(.navigationLink)
+                .onChange(of: draft.proto) { _, proto in
+                    // OpenVPN has no Stealth mode.
+                    if !Transport.choices(for: proto).contains(draft.transport) { draft.transport = .udp }
+                }
+                Text(draft.proto == VPNProtocol.openVPN.rawValue
+                     ? "OpenVPN is slower than WireGuard but gets through some networks that block it. Probes use OpenVPN too."
+                     : "WireGuard is the fastest. Use TCP or Stealth on networks that block it.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .focusable()
                 Picker("Transport", selection: $draft.transport) {
-                    ForEach(Transport.allCases) { Text($0.label).tag($0) }
+                    ForEach(Transport.choices(for: draft.proto)) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.navigationLink)
                 TextField("Port (blank for Proton's default)", text: $portText)
