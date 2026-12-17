@@ -36,7 +36,6 @@ type system struct {
 	dev      tun.Device
 	name     string
 	ipv6     bool
-	dnsSvc   string
 }
 
 func newSystem(logf func(string, ...any)) *system {
@@ -69,7 +68,12 @@ func (s *system) refreshPhysical() (bool, error) {
 	}
 	name := string(m[1])
 	if strings.HasPrefix(name, "utun") {
-		return false, nil
+		// While connected, the system's default route is the tunnel's
+		// service; the physical one stays as a scoped default route.
+		name = scopedDefault()
+		if name == "" {
+			return false, nil
+		}
 	}
 	ifi, err := net.InterfaceByName(name)
 	if err != nil {
@@ -81,6 +85,22 @@ func (s *system) refreshPhysical() (bool, error) {
 	s.mu.Unlock()
 	s.physIdx.Store(int32(ifi.Index))
 	return changed, nil
+}
+
+// scopedDefault finds the first default route that isn't a tunnel's.
+func scopedDefault() string {
+	out, err := exec.Command("/usr/sbin/netstat", "-rn", "-f", "inet").Output()
+	if err != nil {
+		return ""
+	}
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) >= 4 && f[0] == "default" && !strings.HasPrefix(f[3], "utun") {
+			return f[3]
+		}
+	}
+	return ""
 }
 
 // protect pins a socket to the physical interface.
@@ -201,82 +221,36 @@ func scutil(script string) (string, error) {
 	return string(out), err
 }
 
-var primaryRE = regexp.MustCompile(`PrimaryService\s*:\s*(\S+)`)
+// vpnServiceKey is a network service of the helper's own in the dynamic
+// store. Its DNS entry carries the tunnel's interface, so mDNSResponder
+// sends lookups into the tunnel (DNS set on the Wi-Fi service is scoped to
+// Wi-Fi and reads as unreachable). OverridePrimary makes it the primary
+// service, which Network Extension VPNs also become. Removing the keys puts
+// everything back, also after a crash.
+const vpnServiceKey = "State:/Network/Service/dev.smartvpn.daemon"
 
-const oldDNSKey = "State:/Network/SmartVPN/OldDNS"
-
-// setDNS points the primary network service's DNS at the tunnel, keeping
-// the old value under State:/Network/SmartVPN so it can be put back, even
-// after a crash.
+// setDNS points the system's DNS at the tunnel.
 func (s *system) setDNS() error {
-	out, err := scutil("show State:/Network/Global/IPv4\n")
-	if err != nil {
-		return fmt.Errorf("read primary service: %v", err)
-	}
-	m := primaryRE.FindStringSubmatch(out)
-	if m == nil {
-		return fmt.Errorf("no primary network service")
-	}
-	svc := m[1]
-	key := "State:/Network/Service/" + svc + "/DNS"
-	cur, _ := scutil("show " + key + "\n")
-	script := ""
-	if strings.Contains(cur, "No such key") {
-		script += "d.init\nd.add ServiceID " + svc + "\nd.add Missing 1\nset " + oldDNSKey + "\n"
-	} else {
-		script += "get " + key + "\nd.add ServiceID " + svc + "\nset " + oldDNSKey + "\n"
-	}
-	script += "d.init\nd.add ServerAddresses * " + tunnel.DNSv4.String() + "\nd.add SupplementalMatchDomains * \"\"\nset " + key + "\n"
-	if _, err := scutil(script); err != nil {
-		return fmt.Errorf("set DNS: %v", err)
-	}
 	s.mu.Lock()
-	s.dnsSvc = svc
+	name := s.name
 	s.mu.Unlock()
-	flushDNS()
-	if setup, _ := scutil("show Setup:/Network/Service/" + svc + "/DNS\n"); strings.Contains(setup, "ServerAddresses") {
-		s.logf("this network has DNS servers set by hand in System Settings; they may take precedence over the tunnel's DNS, so domain sets may not apply")
+	script := fmt.Sprintf("d.init\nd.add Addresses * %s\nd.add SubnetMasks * 255.255.255.255\nd.add DestAddresses * %s\nd.add InterfaceName %s\nd.add Router %s\nd.add OverridePrimary # 1\nset %s/IPv4\n",
+		tunnel.ClientIPv4, tunnel.DNSv4, name, tunnel.DNSv4, vpnServiceKey)
+	script += fmt.Sprintf("d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * \"\"\nd.add InterfaceName %s\nset %s/DNS\n",
+		tunnel.DNSv4, name, vpnServiceKey)
+	if out, err := scutil(script); err != nil {
+		return fmt.Errorf("set DNS: %v: %s", err, out)
 	}
+	flushDNS()
 	return nil
 }
 
-// restoreDNS puts back what setDNS replaced.
+// restoreDNS removes the helper's service.
 func (s *system) restoreDNS() {
-	out, _ := scutil("show " + oldDNSKey + "\n")
-	if strings.Contains(out, "No such key") || out == "" {
-		return
-	}
-	var svc string
-	missing := false
-	sc := bufio.NewScanner(strings.NewReader(out))
-	for sc.Scan() {
-		l := strings.TrimSpace(sc.Text())
-		if v, ok := strings.CutPrefix(l, "ServiceID : "); ok {
-			svc = v
-		}
-		if strings.HasPrefix(l, "Missing : ") {
-			missing = true
-		}
-	}
-	if svc == "" {
-		scutil("remove " + oldDNSKey + "\n")
-		return
-	}
-	key := "State:/Network/Service/" + svc + "/DNS"
-	script := ""
-	if missing {
-		script = "remove " + key + "\n"
-	} else {
-		script = "get " + oldDNSKey + "\nd.remove ServiceID\nset " + key + "\n"
-	}
-	script += "remove " + oldDNSKey + "\n"
-	if _, err := scutil(script); err != nil {
+	if _, err := scutil("remove " + vpnServiceKey + "/DNS\nremove " + vpnServiceKey + "/IPv4\n"); err != nil {
 		s.logf("restore DNS: %v", err)
 	}
 	flushDNS()
-	s.mu.Lock()
-	s.dnsSvc = ""
-	s.mu.Unlock()
 }
 
 // recover undoes DNS changes left by a crash.
