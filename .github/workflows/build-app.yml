@@ -1,0 +1,33 @@
+# Builds the macOS and iOS apps for a release. Called by release.yml.
+# Uploads everything to publish as the "app-dist" artifact.
+# The app work fills this in; until then it uploads nothing.
+name: Build app
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          mkdir -p dist
+          if [ -x scripts/build-app.sh ]; then
+            scripts/build-app.sh "${{ inputs.version }}" dist
+          else
+            echo "no app build yet"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-dist
+          path: dist/
+          if-no-files-found: ignore

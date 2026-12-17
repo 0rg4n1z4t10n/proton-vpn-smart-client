@@ -1,0 +1,121 @@
+# Publishes a release whenever VERSION changes on master: the command-line
+# tool (universal macOS PKG and zip, Linux tarballs), ProbeCore.xcframework
+# and whatever build-app.yml produces. Nothing is published by hand.
+name: Release
+
+on:
+  push:
+    branches: [master]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      exists: ${{ steps.v.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "v$v is already released"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  cli:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: go test ./...
+      - name: Build vpnprobe
+        run: |
+          set -euo pipefail
+          mkdir -p build dist
+          for arch in arm64 amd64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.version=$VERSION" -o build/vpnprobe-$arch ./cmd/vpnprobe
+          done
+          lipo -create build/vpnprobe-arm64 build/vpnprobe-amd64 -output build/vpnprobe
+          codesign --force --sign - --identifier io.github.t0rr3sp3dr0.vpnprobe build/vpnprobe
+          ./build/vpnprobe version
+          # PKG installs to /usr/local/bin, which is already on the PATH.
+          mkdir -p pkgroot/usr/local/bin
+          cp build/vpnprobe pkgroot/usr/local/bin/
+          pkgbuild --root pkgroot --identifier io.github.t0rr3sp3dr0.vpnprobe \
+            --version "$VERSION" --install-location / "dist/vpnprobe-$VERSION-macos.pkg"
+          ditto -c -k --keepParent build/vpnprobe "dist/vpnprobe-$VERSION-macos-universal.zip"
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.version=$VERSION" -o build/linux-$arch/vpnprobe ./cmd/vpnprobe
+            tar -C build/linux-$arch -czf "dist/vpnprobe-$VERSION-linux-$arch.tar.gz" vpnprobe
+          done
+      - name: Build ProbeCore.xcframework
+        run: |
+          scripts/build-xcframework.sh "$VERSION"
+          (cd Packages/ProbeKit/Frameworks && ditto -c -k --keepParent ProbeCore.xcframework "$GITHUB_WORKSPACE/dist/ProbeCore-$VERSION.xcframework.zip")
+          swift test --package-path Packages/ProbeKit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-dist
+          path: dist/
+
+  app:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    uses: ./.github/workflows/build-app.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    needs: [version, cli, app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        run: |
+          set -euo pipefail
+          ls -la dist
+          (cd dist && sha256sum * > SHA256SUMS)
+          cat > notes.md <<NOTES
+          Built and published by GitHub Actions from $(git rev-parse --short HEAD).
+
+          - **vpnprobe-$VERSION-macos.pkg**: installs the \`vpnprobe\` command to /usr/local/bin (universal, Apple silicon and Intel). The PKG isn't notarized, so open it with right-click > Open the first time.
+          - **vpnprobe-$VERSION-macos-universal.zip**: the same command as a bare binary.
+          - **ProbeCore-$VERSION.xcframework.zip**: the probe engine for the macOS and iOS apps.
+
+          Start with \`vpnprobe login\`, then \`vpnprobe probe -country CH -url https://example.com\`. See the README.
+          NOTES
+          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md

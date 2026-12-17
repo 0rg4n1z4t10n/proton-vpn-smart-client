@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+        env:
+          # UDP tunnels are tested on macOS; on Linux runners they are opt-in.
+          SMARTVPN_UDP_TEST: ${{ matrix.os == 'macos-latest' && '1' || '' }}
+
+  probekit:
+    name: ProbeKit (macOS and iOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build ProbeCore.xcframework
+        run: scripts/build-xcframework.sh
+      - name: Swift tests (macOS)
+        run: swift test --package-path Packages/ProbeKit
+      - name: Build for iOS and the iOS Simulator
+        working-directory: Packages/ProbeKit
+        run: |
+          for dest in "generic/platform=iOS" "generic/platform=iOS Simulator"; do
+            xcodebuild build -scheme ProbeKit -destination "$dest" CODE_SIGNING_ALLOWED=NO -quiet
+          done
+      - name: Swift tests (iOS Simulator)
+        working-directory: Packages/ProbeKit
+        run: |
+          sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcodebuild test -scheme ProbeKit -destination "id=$sim" CODE_SIGNING_ALLOWED=NO -quiet
