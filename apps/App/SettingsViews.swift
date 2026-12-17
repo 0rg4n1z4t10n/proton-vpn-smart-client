@@ -10,13 +10,19 @@ struct ConnectionSettingsView: View {
         Form {
             Section("Protocol") {
                 Picker("Protocol", selection: $draft.proto) {
-                    Text("WireGuard").tag("wireguard")
+                    ForEach(VPNProtocol.allCases) { Text($0.label).tag($0.rawValue) }
                 }
-                Text("IKEv2 is not available yet.").font(.caption).foregroundStyle(.secondary)
+                .onChange(of: draft.proto) { _ in
+                    if !Transport.choices(for: draft.proto).contains(draft.transport) { draft.transport = .udp }
+                }
+                Text(draft.proto == VPNProtocol.openVPN.rawValue
+                     ? "OpenVPN is slower than WireGuard but gets through some networks that block it. Probes use OpenVPN too."
+                     : "WireGuard is the fastest. Use TCP or Stealth on networks that block it.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Transport") {
                 Picker("Transport", selection: $draft.transport) {
-                    ForEach(Transport.allCases) { Text($0.label).tag($0) }
+                    ForEach(Transport.choices(for: draft.proto)) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 TextField("Port (blank for Proton's default)", text: $portText)

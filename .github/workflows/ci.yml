@@ -32,6 +32,18 @@ jobs:
           # UDP tunnels are tested on macOS; on Linux runners they are opt-in.
           SMARTVPN_UDP_TEST: ${{ matrix.os == 'macos-latest' && '1' || '' }}
 
+  openvpn:
+    name: OpenVPN against a real server (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -y -q openvpn
+      - name: Test as root
+        run: sudo -E OPENVPN_INTEROP=1 "$(command -v go)" test -race -count=1 -v -run 'TestInterop|TestEngineOverOpenVPN' ./openvpn ./engine
+
   probekit:
     name: ProbeKit (macOS and iOS)
     runs-on: macos-latest

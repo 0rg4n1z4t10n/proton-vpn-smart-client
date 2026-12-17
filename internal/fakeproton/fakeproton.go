@@ -101,6 +101,18 @@ type APIOptions struct {
 	// CertStatus, when set, picks the HTTP status of each certificate
 	// request; anything but 200 fails it with Retry-After: 1.
 	CertStatus func() int
+	// IssueCert, when set, turns the request's public key PEM into the
+	// certificate PEM the reply carries (OpenVPN tests need a real one).
+	IssueCert func(publicKeyPEM string) (string, error)
+	// OpenVPN lists extra servers that only speak OpenVPN.
+	OpenVPN []OpenVPNServer
+}
+
+// OpenVPNServer is an OpenVPN-only entry in the fake server list.
+type OpenVPNServer struct {
+	Name, Country, Domain string
+	Addr                  netip.AddrPort
+	TCP                   bool
 }
 
 // NewAPIWith is NewAPI with options (nil for none).
@@ -123,7 +135,18 @@ func NewAPIWith(servers []*Server, o *APIOptions) *httptest.Server {
 				return
 			}
 		}
-		reply(w, map[string]any{"Certificate": "x", "ExpirationTime": time.Now().Add(7 * 24 * time.Hour).Unix(), "RefreshTime": time.Now().Add(24 * time.Hour).Unix()})
+		cert := "x"
+		if o.IssueCert != nil {
+			var req struct{ ClientPublicKey string }
+			json.NewDecoder(r.Body).Decode(&req)
+			c, err := o.IssueCert(req.ClientPublicKey)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			cert = c
+		}
+		reply(w, map[string]any{"Certificate": cert, "ExpirationTime": time.Now().Add(7 * 24 * time.Hour).Unix(), "RefreshTime": time.Now().Add(24 * time.Hour).Unix()})
 	})
 	mux.HandleFunc("/vpn/v2", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"VPN": map[string]any{"PlanName": "vpnplus", "PlanTitle": "VPN Plus", "MaxTier": 2}})
@@ -141,6 +164,20 @@ func NewAPIWith(servers []*Server, o *APIOptions) *httptest.Server {
 				"Servers": []map[string]any{{
 					"ID": s.Name + "-1", "EntryIP": ep.Addr().String(), "Status": 1, "X25519PublicKey": s.PublicKey,
 					"EntryPerProtocol": map[string]any{"WireGuardTCP": map[string]any{"IPv4": ep.Addr().String(), "Ports": []int{int(ep.Port())}}},
+				}},
+			})
+		}
+		for _, s := range o.OpenVPN {
+			key := "OpenVPNUDP"
+			if s.TCP {
+				key = "OpenVPNTCP"
+			}
+			list = append(list, map[string]any{
+				"ID": s.Name, "Name": s.Name, "EntryCountry": s.Country, "ExitCountry": s.Country,
+				"Tier": 2, "Status": 1, "Score": float64(len(list)), "Load": 10,
+				"Servers": []map[string]any{{
+					"ID": s.Name + "-1", "EntryIP": s.Addr.Addr().String(), "Status": 1, "Domain": s.Domain,
+					"EntryPerProtocol": map[string]any{key: map[string]any{"IPv4": s.Addr.Addr().String(), "Ports": []int{int(s.Addr.Port())}}},
 				}},
 			})
 		}

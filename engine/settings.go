@@ -124,7 +124,7 @@ type DomainSet struct {
 
 // Settings is everything the user configures.
 type Settings struct {
-	// Protocol is "wireguard". IKEv2 may come later.
+	// Protocol is "wireguard" or "openvpn".
 	Protocol  string           `json:"protocol"`
 	Transport tunnel.Transport `json:"transport"`
 	// Port overrides the transport's default port; 0 uses Proton's defaults.
@@ -148,11 +148,17 @@ func DefaultSettings() Settings {
 
 // Validate checks the settings.
 func (s Settings) Validate() error {
-	if s.Protocol != "" && s.Protocol != "wireguard" {
-		return fmt.Errorf("protocol %q is not supported yet", s.Protocol)
-	}
-	if s.Transport != "" && !s.Transport.Valid() {
-		return fmt.Errorf("unknown transport %q", s.Transport)
+	switch s.Protocol {
+	case "", ProtoWireGuard:
+		if s.Transport != "" && !s.Transport.Valid() {
+			return fmt.Errorf("unknown transport %q", s.Transport)
+		}
+	case ProtoOpenVPN:
+		if s.Transport != "" && s.Transport != tunnel.UDP && s.Transport != tunnel.TCP {
+			return fmt.Errorf("OpenVPN runs over udp or tcp, not %q", s.Transport)
+		}
+	default:
+		return fmt.Errorf("protocol %q is not supported", s.Protocol)
 	}
 	if err := s.Default.Validate(); err != nil {
 		return fmt.Errorf("default: %w", err)
@@ -174,6 +180,38 @@ func (s Settings) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Protocols.
+const (
+	ProtoWireGuard = "wireguard"
+	ProtoOpenVPN   = "openvpn"
+)
+
+func (s Settings) protocol() string {
+	if s.Protocol == "" {
+		return ProtoWireGuard
+	}
+	return s.Protocol
+}
+
+// link is the protocol and transport a connection uses.
+type link struct {
+	proto string
+	tr    tunnel.Transport
+}
+
+func (s Settings) link() link { return link{s.protocol(), s.transport()} }
+
+// protocolKey is the server list key for servers that accept this link.
+func (l link) protocolKey() string {
+	if l.proto == ProtoOpenVPN {
+		if l.tr == tunnel.TCP {
+			return "OpenVPNTCP"
+		}
+		return "OpenVPNUDP"
+	}
+	return l.tr.ProtocolKey()
 }
 
 func (s Settings) transport() tunnel.Transport {

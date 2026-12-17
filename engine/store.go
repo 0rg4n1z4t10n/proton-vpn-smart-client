@@ -27,6 +27,7 @@ type state struct {
 	Plan         string               `json:"plan,omitempty"`
 	MaxTier      int                  `json:"maxTier"`
 	Ports        proton.ProtocolPorts `json:"ports"`
+	OpenVPNPorts proton.ProtocolPorts `json:"openVPNPorts"`
 }
 
 const stateFile = "state.json"

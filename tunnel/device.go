@@ -117,7 +117,11 @@ func (w *wgDevice) Stats() (rx, tx uint64, last time.Time) {
 }
 
 // ControlFor turns a ProtectSocket into a net.Dialer Control function.
+// A nil protect leaves sockets as they are.
 func ControlFor(protect ProtectSocket) func(network, address string, rc syscall.RawConn) error {
+	if protect == nil {
+		return nil
+	}
 	return func(_, _ string, rc syscall.RawConn) error {
 		var st int
 		if err := rc.Control(func(fd uintptr) { st = protect(int(fd)) }); err != nil {

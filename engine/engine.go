@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/openvpn"
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
 )
@@ -45,6 +47,10 @@ type Options struct {
 	// it before the host takes over DNS; direct names are resolved with
 	// them. The default reads /etc/resolv.conf.
 	SystemResolvers func() []netip.AddrPort
+	// OpenVPNCA and OpenVPNTLSCrypt replace Proton's OpenVPN CA and
+	// tls-crypt key (tests).
+	OpenVPNCA       *x509.CertPool
+	OpenVPNTLSCrypt *openvpn.StaticKey
 }
 
 // Engine is the VPN core. One engine runs inside each host: the packet
@@ -128,7 +134,13 @@ func New(opts Options) (*Engine, error) {
 	}
 	e.prober = opts.Prober
 	if e.prober == nil {
-		e.prober = &netProber{cfg: e.probeConfig, logf: opts.Logf}
+		e.prober = &netProber{cfg: e.probeConfig, logf: opts.Logf, ovpn: func(ep Endpoint) (openvpn.Config, bool, error) {
+			if e.Settings().protocol() != ProtoOpenVPN {
+				return openvpn.Config{}, false, nil
+			}
+			c, err := e.probeOVPNConfig(ep)
+			return c, true, err
+		}}
 	}
 	return e, nil
 }
@@ -368,9 +380,14 @@ func (e *Engine) refreshAccount(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read plan: %w", err)
 	}
-	ports := proton.DefaultWireGuardPorts
-	if cc, err := e.api.ClientConfig(ctx); err == nil && len(cc.DefaultPorts.WireGuard.UDP) > 0 {
-		ports = cc.DefaultPorts.WireGuard
+	ports, oports := proton.DefaultWireGuardPorts, proton.DefaultOpenVPNPorts
+	if cc, err := e.api.ClientConfig(ctx); err == nil {
+		if len(cc.DefaultPorts.WireGuard.UDP) > 0 {
+			ports = cc.DefaultPorts.WireGuard
+		}
+		if len(cc.DefaultPorts.OpenVPN.UDP) > 0 || len(cc.DefaultPorts.OpenVPN.TCP) > 0 {
+			oports = cc.DefaultPorts.OpenVPN
+		}
 	}
 	e.mu.Lock()
 	e.st.Plan = info.VPN.PlanTitle
@@ -381,7 +398,7 @@ func (e *Engine) refreshAccount(ctx context.Context) error {
 		e.st.Plan = "free"
 	}
 	e.st.MaxTier = info.VPN.MaxTier
-	e.st.Ports = ports
+	e.st.Ports, e.st.OpenVPNPorts = ports, oports
 	e.mu.Unlock()
 	e.save()
 	return nil
@@ -735,7 +752,7 @@ func (e *Engine) setPath(ctx context.Context, r *running, set string, sel Select
 		current = p.sess.ep.ServerID
 	}
 	maxTier := e.st.MaxTier
-	tr := e.st.Settings.transport()
+	lk := e.st.Settings.link()
 	e.mu.Unlock()
 	defer func() {
 		e.mu.Lock()
@@ -768,7 +785,7 @@ func (e *Engine) setPath(ctx context.Context, r *running, set string, sel Select
 	if err != nil {
 		return fail(err)
 	}
-	cands := candidates(logic, sel, tr, maxTier)
+	cands := candidates(logic, sel, lk, maxTier)
 	if len(cands) == 0 {
 		return fail(errNoServer(sel))
 	}
@@ -854,9 +871,9 @@ func (e *Engine) Probe(ctx context.Context, sel Selection) ([]ProbeResult, error
 		return nil, err
 	}
 	e.mu.Lock()
-	maxTier, tr := e.st.MaxTier, e.st.Settings.transport()
+	maxTier, lk := e.st.MaxTier, e.st.Settings.link()
 	e.mu.Unlock()
-	cands := candidates(logic, sel, tr, maxTier)
+	cands := candidates(logic, sel, lk, maxTier)
 	if len(cands) == 0 {
 		return nil, errNoServer(sel)
 	}

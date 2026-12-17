@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/openvpn"
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
 )
 
@@ -37,6 +38,8 @@ type tunnelFor func(Endpoint) tunnel.Config
 type netProber struct {
 	cfg  tunnelFor
 	logf tunnel.Logf
+	// ovpn, when it returns ok, makes probes use OpenVPN with that config.
+	ovpn func(Endpoint) (openvpn.Config, bool, error)
 }
 
 // sample picks ceil(len*pct/100) endpoints at random, at least one.
@@ -82,13 +85,34 @@ func (p *netProber) one(ctx context.Context, ep Endpoint, spec ProbeSpec) ProbeR
 	r := ProbeResult{Endpoint: ep}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(spec.TimeoutSeconds)*time.Second)
 	defer cancel()
-	t, err := tunnel.NewNetTunnel(ctx, p.cfg(ep), p.logf)
-	if err != nil {
-		r.Error = err.Error()
-		return r
+	var dial dialFunc
+	if p.ovpn != nil {
+		ocfg, use, err := p.ovpn(ep)
+		if err != nil {
+			r.Error = err.Error()
+			return r
+		}
+		if use {
+			n, err := dialOVPNNet(ctx, ocfg)
+			if err != nil {
+				r.Error = err.Error()
+				return r
+			}
+			defer n.Close()
+			dial = n.DialContext
+		}
 	}
-	defer t.Close()
-	r.Status, r.Latency, err = runHTTPProbe(ctx, t.DialContext, spec)
+	if dial == nil {
+		t, err := tunnel.NewNetTunnel(ctx, p.cfg(ep), p.logf)
+		if err != nil {
+			r.Error = err.Error()
+			return r
+		}
+		defer t.Close()
+		dial = t.DialContext
+	}
+	var err error
+	r.Status, r.Latency, err = runHTTPProbe(ctx, dial, spec)
 	if err != nil {
 		r.Error = err.Error()
 		return r

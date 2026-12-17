@@ -20,6 +20,7 @@ type Endpoint struct {
 	Entry     netip.Addr `json:"entry"`
 	Ports     []int      `json:"ports,omitempty"` // per-server override
 	PublicKey string     `json:"publicKey"`
+	Domain    string     `json:"domain,omitempty"`
 	Score     float64    `json:"score"`
 	Load      int        `json:"load"`
 }
@@ -27,8 +28,8 @@ type Endpoint struct {
 // candidates lists the endpoints a selection may use, best score first.
 // Each logical server contributes its first online endpoint that supports
 // the transport.
-func candidates(logicals []proton.LogicalServer, sel Selection, tr tunnel.Transport, maxTier int) []Endpoint {
-	key := tr.ProtocolKey()
+func candidates(logicals []proton.LogicalServer, sel Selection, lk link, maxTier int) []Endpoint {
+	key := lk.protocolKey()
 	var out []Endpoint
 	for _, l := range logicals {
 		if !l.Online() || l.Tier > maxTier {
@@ -50,7 +51,7 @@ func candidates(logicals []proton.LogicalServer, sel Selection, tr tunnel.Transp
 			}
 		}
 		for _, s := range l.Servers {
-			if s.Status != 1 || s.X25519PublicKey == "" {
+			if s.Status != 1 || (lk.proto != ProtoOpenVPN && s.X25519PublicKey == "") {
 				continue
 			}
 			ip, ports, ok := s.EntryFor(key)
@@ -64,7 +65,7 @@ func candidates(logicals []proton.LogicalServer, sel Selection, tr tunnel.Transp
 			out = append(out, Endpoint{
 				Logical: l.Name, LogicalID: l.ID, ServerID: s.ID,
 				Country: l.ExitCountry, City: l.City,
-				Entry: a, Ports: ports, PublicKey: s.X25519PublicKey,
+				Entry: a, Ports: ports, PublicKey: s.X25519PublicKey, Domain: s.Domain,
 				Score: l.Score, Load: l.Load,
 			})
 			break

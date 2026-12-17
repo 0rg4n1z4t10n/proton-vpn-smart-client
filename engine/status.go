@@ -10,6 +10,7 @@ type Status struct {
 	Connected bool         `json:"connected"`
 	Since     time.Time    `json:"since,omitempty"`
 	Transport string       `json:"transport"`
+	Protocol  string       `json:"protocol"`
 	Paths     []PathStatus `json:"paths,omitempty"`
 }
 
@@ -63,6 +64,7 @@ func (e *Engine) Status() Status {
 		SignedIn:  sess != nil && !sess.Anonymous && !sess.Needs2FA,
 		Plan:      e.st.Plan,
 		Transport: string(e.st.Settings.transport()),
+		Protocol:  e.st.Settings.protocol(),
 	}
 	if sess != nil {
 		st.Username = sess.Username
@@ -89,10 +91,8 @@ func (e *Engine) Status() Status {
 			ps.NextProbe = p.lastProbe.Add(time.Duration(p.sel.Probe.IntervalMinutes) * time.Minute)
 		}
 		if s := p.sess; s != nil {
-			ps.Server, ps.Country, ps.Endpoint = s.ep.Logical, s.ep.Country, s.cfg.Endpoint.String()
-			if s.dev != nil {
-				ps.RxBytes, ps.TxBytes, ps.Handshake = s.dev.Stats()
-			}
+			ps.Server, ps.Country, ps.Endpoint = s.ep.Logical, s.ep.Country, s.addr.String()
+			ps.RxBytes, ps.TxBytes, ps.Handshake = s.stats()
 		}
 		st.Paths = append(st.Paths, ps)
 	}

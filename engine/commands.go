@@ -194,14 +194,14 @@ func serverInfos(logic []proton.LogicalServer, maxTier int) []ServerInfo {
 			Online: l.Online(), SecureCore: l.SecureCore(), Features: l.Features, InPlan: l.Tier <= maxTier}
 		seen := map[string]bool{}
 		for _, s := range l.Servers {
-			for _, tr := range []string{"udp", "tcp", "tls"} {
-				key := map[string]string{"udp": "WireGuardUDP", "tcp": "WireGuardTCP", "tls": "WireGuardTLS"}[tr]
+			for _, tr := range []string{"udp", "tcp", "tls", "openvpn-udp", "openvpn-tcp"} {
+				key := map[string]string{"udp": "WireGuardUDP", "tcp": "WireGuardTCP", "tls": "WireGuardTLS", "openvpn-udp": "OpenVPNUDP", "openvpn-tcp": "OpenVPNTCP"}[tr]
 				if _, _, ok := s.EntryFor(key); ok && !seen[tr] {
 					seen[tr] = true
 				}
 			}
 		}
-		for _, tr := range []string{"udp", "tcp", "tls"} {
+		for _, tr := range []string{"udp", "tcp", "tls", "openvpn-udp", "openvpn-tcp"} {
 			if seen[tr] {
 				si.Transports = append(si.Transports, tr)
 			}

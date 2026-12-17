@@ -27,11 +27,27 @@ struct NetworkPlan: Codable, Equatable {
 enum Transport: String, Codable, CaseIterable, Identifiable {
     case udp, tcp, tls
     var id: String { rawValue }
+    /// The transports a protocol can use: OpenVPN has no Stealth mode.
+    static func choices(for proto: String) -> [Transport] {
+        proto == VPNProtocol.openVPN.rawValue ? [.udp, .tcp] : allCases
+    }
     var label: String {
         switch self {
         case .udp: return "UDP"
         case .tcp: return "TCP"
         case .tls: return "TLS (Stealth)"
+        }
+    }
+}
+
+enum VPNProtocol: String, CaseIterable, Identifiable {
+    case wireGuard = "wireguard"
+    case openVPN = "openvpn"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .wireGuard: return "WireGuard"
+        case .openVPN: return "OpenVPN"
         }
     }
 }

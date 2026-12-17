@@ -166,6 +166,9 @@ type ClientConfig struct {
 // DefaultWireGuardPorts is used when the client config is unavailable.
 var DefaultWireGuardPorts = ProtocolPorts{UDP: []int{51820, 443, 88, 1224, 500, 4500}, TCP: []int{443}, TLS: []int{443}}
 
+// DefaultOpenVPNPorts is used when the client config is unavailable.
+var DefaultOpenVPNPorts = ProtocolPorts{UDP: []int{80, 51820, 4569, 1194, 5060}, TCP: []int{443, 7770, 8443}}
+
 // ClientConfig fetches default ports and feature flags.
 func (c *Client) ClientConfig(ctx context.Context) (*ClientConfig, error) {
 	var r ClientConfig
