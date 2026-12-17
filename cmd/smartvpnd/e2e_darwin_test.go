@@ -159,6 +159,17 @@ func TestDaemonEndToEnd(t *testing.T) {
 		r := &net.Resolver{PreferGo: false}
 		addrs, err := r.LookupHost(ctx, name)
 		if err != nil {
+			diag := func(name string, args ...string) {
+				out, _ := exec.Command(name, args...).CombinedOutput()
+				t.Logf("$ %s %s\n%s", name, strings.Join(args, " "), out)
+			}
+			diag("scutil", "--dns")
+			diag("dig", "+time=3", "+tries=1", "@10.2.0.1", name)
+			diag("dig", "+time=3", "+tries=1", name)
+			diag("netstat", "-rn", "-f", "inet")
+			logs := call(map[string]any{"cmd": "logs"})
+			b, _ := json.MarshalIndent(logs["logs"], "", " ")
+			t.Logf("daemon logs:\n%s", b)
 			t.Fatalf("resolve %s: %v", name, err)
 		}
 		t.Logf("%s resolved to %v", name, addrs)
