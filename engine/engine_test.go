@@ -3,118 +3,33 @@ package engine
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
-	"golang.org/x/net/dns/dnsmessage"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 
+	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/internal/fakeproton"
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
 )
 
-// startFake runs a test WireGuard server whose inside answers HTTP on
-// 10.2.0.1:80 with its own name and the given status, and DNS on
-// 10.2.0.1:53 with 10.2.0.1 for every A query.
-func startFake(t *testing.T, name string, status int, clientPub []byte) *tunnel.TestServer {
+func startFake(t *testing.T, name, country string, status int, clientPub []byte) *fakeproton.Server {
 	t.Helper()
-	s, err := tunnel.NewTestServer(tunnel.TCP, clientPub)
+	s, err := fakeproton.StartServer(name, country, status, clientPub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	ln, err := s.Net.ListenTCPAddrPort(netip.AddrPortFrom(tunnel.DNSv4, 80))
-	if err != nil {
-		t.Fatal(err)
-	}
-	hs := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(status)
-		io.WriteString(w, name)
-	})}
-	go hs.Serve(ln)
-	t.Cleanup(func() { hs.Close() })
-	pc, err := s.Net.ListenUDPAddrPort(netip.AddrPortFrom(tunnel.DNSv4, 53))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { pc.Close() })
-	go dnsLoop(pc)
 	return s
 }
 
-func dnsLoop(pc net.PacketConn) {
-	buf := make([]byte, 1500)
-	for {
-		n, addr, err := pc.ReadFrom(buf)
-		if err != nil {
-			return
-		}
-		var p dnsmessage.Parser
-		h, err := p.Start(buf[:n])
-		if err != nil {
-			continue
-		}
-		q, err := p.Question()
-		if err != nil {
-			continue
-		}
-		b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, RecursionAvailable: true})
-		b.StartQuestions()
-		b.Question(q)
-		b.StartAnswers()
-		if q.Type == dnsmessage.TypeA {
-			b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 60}, dnsmessage.AResource{A: tunnel.DNSv4.As4()})
-		}
-		out, _ := b.Finish()
-		pc.WriteTo(out, addr)
-	}
-}
-
-type fakeLogical struct {
-	name, country string
-	srv           *tunnel.TestServer
-}
-
-// fakeAPI serves the Proton endpoints the engine uses.
-func fakeAPI(t *testing.T, servers []fakeLogical) *proton.Client {
+func fakeAPI(t *testing.T, servers []*fakeproton.Server) *proton.Client {
 	t.Helper()
-	mux := http.NewServeMux()
-	reply := func(w http.ResponseWriter, v map[string]any) {
-		v["Code"] = 1000
-		json.NewEncoder(w).Encode(v)
-	}
-	mux.HandleFunc("/vpn/v1/certificate", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"Certificate": "x", "ExpirationTime": time.Now().Add(7 * 24 * time.Hour).Unix(), "RefreshTime": time.Now().Add(24 * time.Hour).Unix()})
-	})
-	mux.HandleFunc("/vpn/v2", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"VPN": map[string]any{"PlanName": "vpnplus", "PlanTitle": "VPN Plus", "MaxTier": 2}})
-	})
-	mux.HandleFunc("/vpn/v2/clientconfig", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"DefaultPorts": map[string]any{"WireGuard": map[string]any{"UDP": []int{51820}, "TCP": []int{443}, "TLS": []int{443}}}})
-	})
-	mux.HandleFunc("/vpn/v1/logicals", func(w http.ResponseWriter, r *http.Request) {
-		var list []map[string]any
-		for i, s := range servers {
-			ep := s.srv.Endpoint
-			list = append(list, map[string]any{
-				"ID": s.name, "Name": s.name, "EntryCountry": s.country, "ExitCountry": s.country,
-				"Tier": 2, "Status": 1, "Score": float64(i), "Load": 10,
-				"Servers": []map[string]any{{
-					"ID": s.name + "-1", "EntryIP": ep.Addr().String(), "Status": 1, "X25519PublicKey": s.srv.PublicKey,
-					"EntryPerProtocol": map[string]any{"WireGuardTCP": map[string]any{"IPv4": ep.Addr().String(), "Ports": []int{int(ep.Port())}}},
-				}},
-			})
-		}
-		reply(w, map[string]any{"LogicalServers": list})
-	})
-	hs := httptest.NewServer(mux)
+	hs := fakeproton.NewAPI(servers)
 	t.Cleanup(hs.Close)
 	c := proton.NewClient()
 	c.BaseURL = hs.URL
@@ -133,11 +48,11 @@ func TestEngineRoutesDomainSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub := mustB64(t, pub64)
-	servers := []fakeLogical{
-		{"CH#1", "CH", startFake(t, "CH#1", 200, pub)},
-		{"US#1", "US", startFake(t, "US#1", 200, pub)},
-		{"DE#1", "DE", startFake(t, "DE#1", 503, pub)}, // fails the probe
-		{"DE#2", "DE", startFake(t, "DE#2", 200, pub)},
+	servers := []*fakeproton.Server{
+		startFake(t, "CH#1", "CH", 200, pub),
+		startFake(t, "US#1", "US", 200, pub),
+		startFake(t, "DE#1", "DE", 503, pub), // fails the probe
+		startFake(t, "DE#2", "DE", 200, pub),
 	}
 	*api = *fakeAPI(t, servers)
 	e.api = api

@@ -27,6 +27,9 @@ var (
 	stateDir   = flag.String("state", "/Library/Application Support/SmartVPN", "folder for the session, key and settings")
 	socketPath = flag.String("socket", "/var/run/smartvpnd.sock", "control socket")
 	socketGID  = flag.Int("gid", 80, "group allowed to use the socket (80 is admin)")
+	// For end-to-end tests against local stand-ins for Proton.
+	apiURL    = flag.String("api", "", "Proton API base URL (tests only)")
+	noProtect = flag.Bool("no-protect", false, "don't pin tunnel sockets to the physical interface (tests only)")
 )
 
 type daemon struct {
@@ -60,12 +63,20 @@ func main() {
 	logs := engine.NewLogRing(2000, func(s string) { fmt.Fprintln(os.Stderr, s) })
 	sys := newSystem(logs.Logf)
 	sys.recover()
+	protect := sys.protect
+	if *noProtect {
+		protect = nil
+	}
+	api := sys.apiClient()
+	if *apiURL != "" {
+		api.BaseURL = *apiURL
+	}
 	eng, err := engine.New(engine.Options{
 		StateDir: *stateDir,
-		Protect:  sys.protect,
+		Protect:  protect,
 		Logf:     logs.Logf,
 		Logs:     logs,
-		API:      sys.apiClient(),
+		API:      api,
 	})
 	if err != nil {
 		log.Fatal(err)

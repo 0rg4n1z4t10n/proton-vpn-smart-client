@@ -56,6 +56,17 @@ jobs:
           sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
           xcodebuild test -scheme ProbeKit -destination "id=$sim" CODE_SIGNING_ALLOWED=NO -quiet
 
+  daemon-e2e:
+    name: macOS helper end to end (real utun, routes, DNS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test as root
+        run: sudo -E "$(command -v go)" test -tags e2e -run TestDaemon -count=1 -v ./cmd/smartvpnd
+
   app:
     uses: ./.github/workflows/build-app.yml
     with:

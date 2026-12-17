@@ -103,6 +103,9 @@ func (s *system) protect(fd int) int {
 func (s *system) apiClient() *proton.Client {
 	c := proton.NewClient()
 	d := &net.Dialer{Timeout: 15 * time.Second, Control: func(_, _ string, rc syscall.RawConn) error {
+		if *noProtect {
+			return nil
+		}
 		var st int
 		if err := rc.Control(func(fd uintptr) { st = s.protect(int(fd)) }); err != nil {
 			return err
