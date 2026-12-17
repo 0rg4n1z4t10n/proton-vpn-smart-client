@@ -109,7 +109,7 @@ type tcpServerBind struct {
 	mu        sync.Mutex
 	c         net.Conn
 	enc       frameEncoder
-	dec       frameDecoder
+	dec       *frameDecoder // one per connection, so a new accept never touches a decoder in use
 	ep        *streamEndpoint
 	have      chan struct{}
 	done      chan struct{}
@@ -132,7 +132,7 @@ func (b *tcpServerBind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
 				if b.c != nil {
 					b.c.Close()
 				}
-				b.c, b.enc, b.dec = c, frameEncoder{}, frameDecoder{}
+				b.c, b.enc, b.dec = c, frameEncoder{}, &frameDecoder{}
 				b.ep = &streamEndpoint{dst: netip.MustParseAddrPort(c.RemoteAddr().String())}
 				b.mu.Unlock()
 				select {
@@ -153,7 +153,7 @@ func (b *tcpServerBind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
 	recv := func(p [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 		for {
 			b.mu.Lock()
-			c := b.c
+			c, dec := b.c, b.dec
 			b.mu.Unlock()
 			if c == nil {
 				if !wait() {
@@ -161,7 +161,7 @@ func (b *tcpServerBind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
 				}
 				continue
 			}
-			n, err := b.dec.decode(c, p[0])
+			n, err := dec.decode(c, p[0])
 			if err != nil {
 				b.mu.Lock()
 				if b.c == c {

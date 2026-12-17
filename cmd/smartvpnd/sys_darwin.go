@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -115,13 +114,8 @@ func (s *system) apiClient() *proton.Client {
 	}}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = d.DialContext
-	// Resolve the API's name outside the tunnel as well.
 	tr.Proxy = nil
 	c.HTTP = &http.Client{Timeout: 30 * time.Second, Transport: tr}
-	net.DefaultResolver.PreferGo = true
-	net.DefaultResolver.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
-		return d.DialContext(ctx, network, address)
-	}
 	return c
 }
 

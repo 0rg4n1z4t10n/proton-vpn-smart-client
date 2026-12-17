@@ -247,6 +247,11 @@ func (e *Engine) ensureAccount(ctx context.Context) error {
 	return err
 }
 
+// Prepare checks the account, renews the certificate and loads the server
+// list. Hosts call it before they take over the system's routes and DNS, so
+// these API calls still use the normal network.
+func (e *Engine) Prepare(ctx context.Context) error { return e.ensureAccount(ctx) }
+
 // ErrSignedOut means no usable Proton session.
 var ErrSignedOut = errors.New("not signed in")
 

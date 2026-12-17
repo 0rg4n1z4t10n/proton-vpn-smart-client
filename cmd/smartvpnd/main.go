@@ -177,6 +177,11 @@ func (d *daemon) connect(ctx context.Context) error {
 		return nil
 	}
 	d.wantUp = true
+	// Talk to Proton before routes and DNS move into the tunnel.
+	if err := d.eng.Prepare(ctx); err != nil {
+		d.lastErr = err.Error()
+		return err
+	}
 	s := d.eng.Settings()
 	dev, err := d.sys.up(s.AllowIPv6, s.Transport)
 	if err != nil {
