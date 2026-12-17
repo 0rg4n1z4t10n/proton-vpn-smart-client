@@ -28,7 +28,8 @@ struct ConnectionSettingsView: View {
                 }
             }
             Section("Everything else goes to") {
-                SelectionEditor(selection: $draft.defaultSelection)
+                SelectionEditor(selection: $draft.defaultSelection,
+                                directNote: "Only your domain sets use the VPN. Everything else goes straight to your network, and only the sets' names are looked up through the tunnel.")
             }
             Section {
                 Button("Save") {
@@ -58,8 +59,20 @@ struct SelectionEditor: View {
 
     var body: some View {
         Picker("Choose", selection: $selection.mode) {
-            ForEach(SelectionMode.allCases) { Text($0.label).tag($0) }
+            ForEach(SelectionMode.allCases.filter { $0 != .direct || allowDirect }) { Text($0.label).tag($0) }
         }
+        if selection.mode == .direct {
+            Text(directNote).font(.caption).foregroundStyle(.secondary)
+        } else {
+            serverPickers
+        }
+    }
+
+    /// Whether "No VPN" is offered (the default route and domain sets both allow it).
+    var allowDirect = true
+    var directNote = "This traffic goes straight to your network, outside the VPN."
+
+    @ViewBuilder private var serverPickers: some View {
         Picker("Country", selection: Binding(get: { selection.country ?? "" }, set: { selection.country = $0.isEmpty ? nil : $0; selection.city = nil; selection.server = nil })) {
             Text("Choose…").tag("")
             ForEach(model.countries, id: \.self) { c in

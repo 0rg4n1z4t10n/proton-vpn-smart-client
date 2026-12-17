@@ -49,6 +49,19 @@ enum GoEngine {
 
     static var tunnelMTU: Int { Int(SmartVPNTunnelMTU()) }
 
+    static func plan() -> NetworkPlan {
+        guard let p = SmartVPNPlan() else { return NetworkPlan() }
+        defer { SmartVPNFree(p) }
+        return (try? JSONDecoder().decode(NetworkPlan.self, from: Data(String(cString: p).utf8))) ?? NetworkPlan()
+    }
+
+    /// Registers the function the engine calls to add and remove routes for
+    /// single addresses. It gets {"add":[...],"remove":[...]} and returns 0
+    /// once the routes are in place.
+    static func setRoutesCallback(_ f: @escaping @convention(c) (UnsafePointer<CChar>?) -> Int32) {
+        SmartVPNSetRoutesCallback(f)
+    }
+
     static func settings() -> Settings? {
         guard let p = SmartVPNSettings() else { return nil }
         defer { SmartVPNFree(p) }

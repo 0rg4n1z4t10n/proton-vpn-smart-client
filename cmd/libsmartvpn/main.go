@@ -56,7 +56,12 @@ func SmartVPNInit(stateDir *C.char, inExtension C.int) *C.char {
 		debug.SetMemoryLimit(30 << 20)
 		debug.SetGCPercent(50)
 	}
-	e, err := engine.New(engine.Options{StateDir: C.GoString(stateDir), Logf: logs.Logf, Logs: logs})
+	opts := engine.Options{StateDir: C.GoString(stateDir), Logf: logs.Logf, Logs: logs}
+	if inExtension != 0 {
+		opts.Routes = callRoutes
+		opts.SystemResolvers = systemResolvers
+	}
+	e, err := engine.New(opts)
 	if err != nil {
 		return errStr(err)
 	}

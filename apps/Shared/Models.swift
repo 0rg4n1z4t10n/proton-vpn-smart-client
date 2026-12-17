@@ -4,15 +4,24 @@ import Foundation
 // commands.go). Optional fields match Go's omitempty.
 
 enum SelectionMode: String, Codable, CaseIterable, Identifiable {
-    case fastest, probe, manual
+    case fastest, probe, manual, direct
     var id: String { rawValue }
     var label: String {
         switch self {
         case .fastest: return "Fastest by Proton score"
         case .probe: return "Best by probe"
         case .manual: return "Pick a server"
+        case .direct: return "No VPN"
         }
     }
+}
+
+/// How the tunnel sets up routes and DNS (engine.NetworkPlan).
+struct NetworkPlan: Codable, Equatable {
+    /// Everything goes through the tunnel; direct domain sets get routes
+    /// around it. Otherwise only domain sets use the VPN.
+    var fullTunnel: Bool = true
+    var tunnelDomains: [String]?
 }
 
 enum Transport: String, Codable, CaseIterable, Identifiable {
