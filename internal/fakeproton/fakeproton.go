@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -91,13 +92,37 @@ func dnsLoop(pc net.PacketConn) {
 
 // NewAPI serves the Proton endpoints the engine uses, listing the given
 // servers in order of score (first is best). It accepts any session.
-func NewAPI(servers []*Server) *httptest.Server {
+func NewAPI(servers []*Server) *httptest.Server { return NewAPIWith(servers, nil) }
+
+// APIOptions changes how the fake API behaves.
+type APIOptions struct {
+	// CertCalls counts certificate requests.
+	CertCalls atomic.Int64
+	// CertStatus, when set, picks the HTTP status of each certificate
+	// request; anything but 200 fails it with Retry-After: 1.
+	CertStatus func() int
+}
+
+// NewAPIWith is NewAPI with options (nil for none).
+func NewAPIWith(servers []*Server, o *APIOptions) *httptest.Server {
+	if o == nil {
+		o = &APIOptions{}
+	}
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v map[string]any) {
 		v["Code"] = 1000
 		json.NewEncoder(w).Encode(v)
 	}
 	mux.HandleFunc("/vpn/v1/certificate", func(w http.ResponseWriter, r *http.Request) {
+		o.CertCalls.Add(1)
+		if o.CertStatus != nil {
+			if st := o.CertStatus(); st != http.StatusOK {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(st)
+				json.NewEncoder(w).Encode(map[string]any{"Code": 2028, "Error": "slow down"})
+				return
+			}
+		}
 		reply(w, map[string]any{"Certificate": "x", "ExpirationTime": time.Now().Add(7 * 24 * time.Hour).Unix(), "RefreshTime": time.Now().Add(24 * time.Hour).Unix()})
 	})
 	mux.HandleFunc("/vpn/v2", func(w http.ResponseWriter, r *http.Request) {

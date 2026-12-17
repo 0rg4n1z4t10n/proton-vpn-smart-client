@@ -22,6 +22,7 @@ type state struct {
 	// probe with the connection's key would take over the live tunnel.
 	ProbeKeySeed string               `json:"probeKeySeed,omitempty"`
 	ProbeCert    *proton.Certificate  `json:"probeCert,omitempty"`
+	CertGate     certGate             `json:"certGate,omitempty"`
 	Settings     Settings             `json:"settings"`
 	Plan         string               `json:"plan,omitempty"`
 	MaxTier      int                  `json:"maxTier"`

@@ -247,9 +247,12 @@ func (e *Engine) ensureProbeCert(ctx context.Context) error {
 	if cert != nil && time.Now().Unix() < cert.RefreshTime {
 		return nil
 	}
-	lvl := 0
-	c, err := e.api.RequestCertificate(ctx, k, e.opts.DeviceName+" (probe)", 7*24*60, &proton.CertificateFeatures{NetShieldLevel: &lvl})
+	c, err := e.requestCert(ctx, k, e.opts.DeviceName+" (probe)", 0)
 	if err != nil {
+		if usable(cert) {
+			e.logf("renew probe certificate later: %v", err)
+			return nil
+		}
 		return fmt.Errorf("register probe key with Proton: %w", err)
 	}
 	e.mu.Lock()
@@ -286,15 +289,19 @@ func (e *Engine) ensureAccount(ctx context.Context) error {
 	cert, ns, needPlan := e.st.Cert, e.st.Settings.NetShieldLevel, e.st.Plan == ""
 	e.mu.Unlock()
 	if cert == nil || time.Now().Unix() >= cert.RefreshTime || e.st.CertNS != ns {
-		lvl := ns
-		c, err := e.api.RequestCertificate(ctx, k, e.opts.DeviceName, 7*24*60, &proton.CertificateFeatures{NetShieldLevel: &lvl})
-		if err != nil {
+		c, err := e.requestCert(ctx, k, e.opts.DeviceName, ns)
+		switch {
+		case err == nil:
+			e.mu.Lock()
+			e.st.Cert, e.st.CertNS = c, ns
+			e.mu.Unlock()
+			e.save()
+		case usable(cert):
+			// Keep the current certificate and try again later.
+			e.logf("renew certificate later: %v", err)
+		default:
 			return fmt.Errorf("register key with Proton: %w", err)
 		}
-		e.mu.Lock()
-		e.st.Cert, e.st.CertNS = c, ns
-		e.mu.Unlock()
-		e.save()
 	}
 	if needPlan {
 		if err := e.refreshAccount(ctx); err != nil {
@@ -519,8 +526,9 @@ func (e *Engine) maintain(r *running) {
 		r.router.expire()
 		e.mu.Lock()
 		cert := e.st.Cert
+		gateOpen := e.st.CertGate.wait(time.Now()) == 0
 		e.mu.Unlock()
-		if cert != nil && time.Now().Unix() >= cert.RefreshTime {
+		if cert != nil && time.Now().Unix() >= cert.RefreshTime && gateOpen {
 			if err := e.ensureAccount(r.ctx); err != nil {
 				e.logf("renew certificate: %v", err)
 			}
