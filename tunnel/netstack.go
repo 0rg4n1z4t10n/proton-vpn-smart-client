@@ -2,10 +2,11 @@ package tunnel
 
 import (
 	"context"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 	"net"
 	"net/netip"
 	"time"
+
+	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 // NetTunnel is a user-space WireGuard tunnel. Nothing on the host changes;

@@ -1,0 +1,80 @@
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
+)
+
+// state is what the engine keeps between runs. On iOS and macOS the app and
+// its tunnel extension share it through an app group folder. The password is
+// never part of it.
+type state struct {
+	Session  *proton.Session      `json:"session,omitempty"`
+	KeySeed  string               `json:"keySeed,omitempty"` // base64 Ed25519 seed
+	Cert     *proton.Certificate  `json:"cert,omitempty"`
+	CertNS   int                  `json:"certNetShield,omitempty"`
+	Settings Settings             `json:"settings"`
+	Plan     string               `json:"plan,omitempty"`
+	MaxTier  int                  `json:"maxTier"`
+	Ports    proton.ProtocolPorts `json:"ports"`
+}
+
+const stateFile = "state.json"
+
+func loadState(dir string) (state, error) {
+	st := state{Settings: DefaultSettings()}
+	if dir == "" {
+		return st, nil
+	}
+	b, err := os.ReadFile(filepath.Join(dir, stateFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		return state{Settings: DefaultSettings()}, err
+	}
+	if st.Settings.Protocol == "" {
+		st.Settings = DefaultSettings()
+	}
+	return st, nil
+}
+
+func saveState(dir string, st state) error {
+	if dir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".state-*")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, stateFile))
+}

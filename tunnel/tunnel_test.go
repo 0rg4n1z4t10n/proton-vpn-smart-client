@@ -2,202 +2,33 @@ package tunnel
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
-	"encoding/hex"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"runtime"
-	"sync"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/curve25519"
-	"golang.zx2c4.com/wireguard/conn"
-	"golang.zx2c4.com/wireguard/device"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
-func keypair(t *testing.T) (priv [32]byte, pub []byte) {
+func keypair(t *testing.T) ([32]byte, []byte) {
 	t.Helper()
-	if _, err := rand.Read(priv[:]); err != nil {
-		t.Fatal(err)
-	}
-	priv[0] &= 248
-	priv[31] = priv[31]&127 | 64
-	p, err := curve25519.X25519(priv[:], curve25519.Basepoint)
+	priv, pub, err := NewTestKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return priv, p
+	return priv, pub
 }
 
-// tcpServerBind is a test-only server side of the stream framing: it accepts
-// one TCP connection at a time.
-type tcpServerBind struct {
-	ln        net.Listener
-	mu        sync.Mutex
-	c         net.Conn
-	enc       frameEncoder
-	dec       frameDecoder
-	ep        *streamEndpoint
-	have      chan struct{}
-	done      chan struct{}
-	accepting sync.Once
-}
-
-func (b *tcpServerBind) Open(uint16) ([]conn.ReceiveFunc, uint16, error) {
-	b.mu.Lock()
-	b.done = make(chan struct{})
-	done := b.done
-	b.mu.Unlock()
-	b.accepting.Do(func() {
-		go func() {
-			for {
-				c, err := b.ln.Accept()
-				if err != nil {
-					return
-				}
-				b.mu.Lock()
-				if b.c != nil {
-					b.c.Close()
-				}
-				b.c, b.enc, b.dec = c, frameEncoder{}, frameDecoder{}
-				b.ep = &streamEndpoint{dst: netip.MustParseAddrPort(c.RemoteAddr().String())}
-				b.mu.Unlock()
-				select {
-				case b.have <- struct{}{}:
-				default:
-				}
-			}
-		}()
-	})
-	wait := func() bool {
-		select {
-		case <-b.have:
-			return true
-		case <-done:
-			return false
-		}
-	}
-	recv := func(p [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
-		for {
-			b.mu.Lock()
-			c := b.c
-			b.mu.Unlock()
-			if c == nil {
-				if !wait() {
-					return 0, net.ErrClosed
-				}
-				continue
-			}
-			n, err := b.dec.decode(c, p[0])
-			if err != nil {
-				b.mu.Lock()
-				if b.c == c {
-					b.c = nil
-				}
-				b.mu.Unlock()
-				select {
-				case <-done:
-					return 0, net.ErrClosed
-				default:
-				}
-				continue
-			}
-			sizes[0] = n
-			b.mu.Lock()
-			eps[0] = b.ep
-			b.mu.Unlock()
-			return 1, nil
-		}
-	}
-	return []conn.ReceiveFunc{recv}, 0, nil
-}
-
-func (b *tcpServerBind) Close() error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.done != nil {
-		select {
-		case <-b.done:
-		default:
-			close(b.done)
-		}
-	}
-	if b.c != nil {
-		b.c.Close()
-		b.c = nil
-	}
-	return nil
-}
-func (b *tcpServerBind) SetMark(uint32) error { return nil }
-func (b *tcpServerBind) BatchSize() int       { return 1 }
-func (b *tcpServerBind) ParseEndpoint(s string) (conn.Endpoint, error) {
-	return &streamEndpoint{dst: netip.MustParseAddrPort(s)}, nil
-}
-func (b *tcpServerBind) Send(bufs [][]byte, _ conn.Endpoint) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.c == nil {
-		return net.ErrClosed
-	}
-	var out []byte
-	for _, m := range bufs {
-		out = b.enc.encode(out, m)
-	}
-	_, err := b.c.Write(out)
-	return err
-}
-
-// startServer runs a WireGuard "VPN server" whose inside is a netstack
-// serving HTTP on 10.2.0.1:80. It returns the server public key and endpoint.
+// startServer runs a test server whose inside serves HTTP on 10.2.0.1:80.
 func startServer(t *testing.T, transport Transport, clientPub []byte, body string) (string, netip.AddrPort) {
 	t.Helper()
-	tdev, tnet, err := netstack.CreateNetTUN([]netip.Addr{DNSv4}, nil, 1380)
+	s, err := NewTestServer(transport, clientPub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, pub := keypair(t)
-	var bind conn.Bind
-	var ep netip.AddrPort
-	switch transport {
-	case UDP:
-		bind = conn.NewDefaultBind()
-	default:
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { ln.Close() })
-		bind = &tcpServerBind{ln: ln, have: make(chan struct{}, 1)}
-		ep = netip.MustParseAddrPort(ln.Addr().String())
-	}
-	dev := device.NewDevice(tdev, bind, device.NewLogger(device.LogLevelError, "server: "))
-	cfg := fmt.Sprintf("private_key=%s\npublic_key=%s\nallowed_ip=%s/32\n", hex.EncodeToString(priv[:]), hex.EncodeToString(clientPub), ClientIPv4)
-	if transport == UDP {
-		cfg = fmt.Sprintf("private_key=%s\nlisten_port=0\npublic_key=%s\nallowed_ip=%s/32\n", hex.EncodeToString(priv[:]), hex.EncodeToString(clientPub), ClientIPv4)
-	}
-	if err := dev.IpcSet(cfg); err != nil {
-		t.Fatal(err)
-	}
-	if err := dev.Up(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(dev.Close)
-	if transport == UDP {
-		s, _ := dev.IpcGet()
-		var port int
-		for _, l := range splitLines(s) {
-			fmt.Sscanf(l, "listen_port=%d", &port)
-		}
-		ep = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))
-	}
-	ln, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(DNSv4, 80))
+	t.Cleanup(s.Close)
+	ln, err := s.Net.ListenTCPAddrPort(netip.AddrPortFrom(DNSv4, 80))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,19 +38,7 @@ func startServer(t *testing.T, transport Transport, clientPub []byte, body strin
 	})}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	return base64.StdEncoding.EncodeToString(pub), ep
-}
-
-func splitLines(s string) []string {
-	var out []string
-	start := 0
-	for i := range s {
-		if s[i] == '\n' {
-			out = append(out, s[start:i])
-			start = i + 1
-		}
-	}
-	return out
+	return s.PublicKey, s.Endpoint
 }
 
 func TestNetTunnelEndToEnd(t *testing.T) {
