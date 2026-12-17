@@ -58,20 +58,20 @@ func (p PhysicalServer) EntryFor(protocolKey string) (ip string, ports []int, ok
 
 // LogicalServer is one entry of the server list (e.g. "CH#12").
 type LogicalServer struct {
-	ID           string           `json:"ID"`
-	Name         string           `json:"Name"`
-	EntryCountry string           `json:"EntryCountry"`
-	ExitCountry  string           `json:"ExitCountry"`
-	Domain       string           `json:"Domain"`
-	Tier         int              `json:"Tier"`
-	Features     int              `json:"Features"`
-	Region       *string          `json:"Region"`
-	City         string           `json:"City"`
-	State        string           `json:"State,omitempty"`
-	Score        float64          `json:"Score"`
-	Load         int              `json:"Load"`
-	Status       int              `json:"Status"`
-	HostCountry  *string          `json:"HostCountry,omitempty"`
+	ID           string  `json:"ID"`
+	Name         string  `json:"Name"`
+	EntryCountry string  `json:"EntryCountry"`
+	ExitCountry  string  `json:"ExitCountry"`
+	Domain       string  `json:"Domain"`
+	Tier         int     `json:"Tier"`
+	Features     int     `json:"Features"`
+	Region       *string `json:"Region"`
+	City         string  `json:"City"`
+	State        string  `json:"State,omitempty"`
+	Score        float64 `json:"Score"`
+	Load         int     `json:"Load"`
+	Status       int     `json:"Status"`
+	HostCountry  *string `json:"HostCountry,omitempty"`
 	Location     struct {
 		Lat  float64 `json:"Lat"`
 		Long float64 `json:"Long"`
@@ -178,12 +178,12 @@ func (c *Client) ClientConfig(ctx context.Context) (*ClientConfig, error) {
 // VPNInfo is the account's VPN plan and its OpenVPN/IKEv2 credentials.
 type VPNInfo struct {
 	VPN struct {
-		Name        string `json:"Name"`
-		Password    string `json:"Password"`
-		PlanName    string `json:"PlanName"`
-		PlanTitle   string `json:"PlanTitle"`
-		MaxTier     int    `json:"MaxTier"`
-		MaxConnect  int    `json:"MaxConnect"`
+		Name       string `json:"Name"`
+		Password   string `json:"Password"`
+		PlanName   string `json:"PlanName"`
+		PlanTitle  string `json:"PlanTitle"`
+		MaxTier    int    `json:"MaxTier"`
+		MaxConnect int    `json:"MaxConnect"`
 	} `json:"VPN"`
 	Services int `json:"Services"`
 }

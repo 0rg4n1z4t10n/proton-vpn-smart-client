@@ -36,12 +36,12 @@ func (e *APIError) Error() string {
 
 // Well known API error codes.
 const (
-	CodeOK                     = 1000
-	CodeMultiOK                = 1001
-	CodeHumanVerification      = 9001
-	CodeAppVersionUnsupported  = 5003
-	CodeInvalidRefreshToken    = 10013
-	CodeWrongPassword          = 8002
+	CodeOK                    = 1000
+	CodeMultiOK               = 1001
+	CodeHumanVerification     = 9001
+	CodeAppVersionUnsupported = 5003
+	CodeInvalidRefreshToken   = 10013
+	CodeWrongPassword         = 8002
 )
 
 // Session holds the tokens of an authenticated (or anonymous) session.
@@ -103,9 +103,9 @@ func (c *Client) SetSession(s *Session) {
 }
 
 type requestOpts struct {
-	noAuth      bool
-	headers     map[string]string
-	noRefresh   bool
+	noAuth    bool
+	headers   map[string]string
+	noRefresh bool
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any, opts requestOpts) error {

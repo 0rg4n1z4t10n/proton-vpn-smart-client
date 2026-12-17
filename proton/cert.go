@@ -86,8 +86,8 @@ type Certificate struct {
 // CertificateFeatures are the optional features baked into a certificate.
 type CertificateFeatures struct {
 	NetShieldLevel *int  `json:"NetShieldLevel,omitempty"`
-	SplitTCP       *bool `json:"SplitTCP,omitempty"`       // VPN Accelerator
-	RandomNAT      *bool `json:"RandomNAT,omitempty"`      // Moderate NAT when false
+	SplitTCP       *bool `json:"SplitTCP,omitempty"`  // VPN Accelerator
+	RandomNAT      *bool `json:"RandomNAT,omitempty"` // Moderate NAT when false
 	PortForwarding *bool `json:"PortForwarding,omitempty"`
 }
 
