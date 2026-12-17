@@ -18,11 +18,66 @@ Not affiliated with Proton AG.
 | `cmd/vpnprobe/` | `vpnprobe` command-line tool |
 | `bridge/probecore/`, `Packages/ProbeKit/` | The probe engine as a C library (ProbeCore.xcframework) and its Swift package, shared by the macOS and iOS apps |
 | `engine/` | Shared VPN engine: sessions, per-domain-set routing, probe scheduling |
-| `apps/` | SwiftUI app for macOS and iOS and its packet tunnel provider |
+| `apps/` | One SwiftUI app for macOS and iOS and its packet tunnel provider (XcodeGen spec in `apps/project.yml`) |
+| `cmd/libsmartvpn/` | The engine as a C library (SmartVPNCore.xcframework) for the app and its tunnel extension |
+| `cmd/smartvpnd/` | macOS helper daemon that runs the tunnel without a signed Network Extension |
+| `packaging/`, `scripts/` | PKG, DMG and IPA builds |
 
 Third-party code: [wireguard-go](https://git.zx2c4.com/wireguard-go) (MIT),
 [gVisor](https://gvisor.dev) (Apache-2.0), [go-srp](https://github.com/ProtonMail/go-srp) (MIT),
 [uTLS](https://github.com/refraction-networking/utls) (BSD-3-Clause).
+
+## SmartVPN app
+
+A menu bar app on macOS and an app on iOS, from the same Swift sources.
+
+- **Connection:** WireGuard over UDP, TCP or TLS (Proton's Stealth), a port,
+  NetShield, and IPv6 on or off.
+- **Server for everything else:** the fastest by Proton's score, a server you
+  pick, or the best by probe in a country or city.
+- **Probe:** an HTTP request sent through each sampled server's own WireGuard
+  tunnel (50% of the country's servers by default), with the accepted status
+  codes, text the response must contain, a timeout, how often to re-probe and
+  how much faster a server must be before traffic moves to it. "Run probe
+  now" shows each server's result.
+- **Domain sets:** lists of domains, each sent through its own server, chosen
+  the same three ways. See [docs/domain-sets.md](docs/domain-sets.md).
+
+### Install on macOS
+
+Install `SmartVPN-<version>-macos.pkg` from the
+[latest release](https://github.com/t0rr3sp3dr0/proton-vpn-smart-client/releases/latest)
+(right-click > Open the first time, as it isn't notarized). It puts
+SmartVPN in Applications and starts a small helper (`smartvpnd`) as root, which
+creates the tunnel, its routes and DNS. The app talks to the helper over a
+socket only admin users can open. Sign in from the app with your Proton
+account; the password goes straight to Proton and is never stored.
+
+To remove it: `sudo sh /Volumes/SmartVPN*/uninstall.sh` from the DMG, or run
+the same commands from `packaging/macos/uninstall.sh`.
+
+### Install on iOS
+
+`SmartVPN-<version>-ios-unsigned.ipa` needs your signature and an ad hoc
+profile; see [docs/signing.md](docs/signing.md).
+
+### How domain sets are routed
+
+All traffic goes into one tunnel interface. The engine answers DNS for it:
+a lookup of a name in a set goes out through that set's server, and the
+addresses in the answer are then sent through the same server. Everything
+else uses the default server. Servers shared by several routes share one
+WireGuard session. When a re-probe finds a better server, new connections move
+to it; connections already open on the old one break, as with any server
+change. Limits:
+
+- Apps that use their own encrypted DNS (DNS over HTTPS, iCloud Private Relay,
+  some browsers' secure DNS) bypass sets; their traffic uses the default
+  server.
+- When two sets resolve to the same address (shared CDNs), the most recent
+  lookup decides where that address goes.
+- Probes use a second key registered with Proton, so probing the server
+  you're connected to doesn't disturb the live tunnel.
 
 ## vpnprobe
 
@@ -61,5 +116,7 @@ the live tunnel.
 ## Releases
 
 Every change to `VERSION` on `master` makes GitHub Actions test everything and
-publish a release with the PKG, a universal binary, Linux builds and
-ProbeCore.xcframework. Nothing is published by hand.
+publish a release with the SmartVPN PKG, DMG and iOS IPA, the vpnprobe PKG, a
+universal binary, Linux builds and ProbeCore.xcframework. Nothing is published
+by hand. Every push also builds the apps and runs the macOS helper end to end
+(real tunnel interface, routes and DNS) on GitHub's macOS runners.

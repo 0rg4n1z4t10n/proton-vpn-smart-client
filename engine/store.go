@@ -14,14 +14,18 @@ import (
 // its tunnel extension share it through an app group folder. The password is
 // never part of it.
 type state struct {
-	Session  *proton.Session      `json:"session,omitempty"`
-	KeySeed  string               `json:"keySeed,omitempty"` // base64 Ed25519 seed
-	Cert     *proton.Certificate  `json:"cert,omitempty"`
-	CertNS   int                  `json:"certNetShield,omitempty"`
-	Settings Settings             `json:"settings"`
-	Plan     string               `json:"plan,omitempty"`
-	MaxTier  int                  `json:"maxTier"`
-	Ports    proton.ProtocolPorts `json:"ports"`
+	Session *proton.Session     `json:"session,omitempty"`
+	KeySeed string              `json:"keySeed,omitempty"` // base64 Ed25519 seed
+	Cert    *proton.Certificate `json:"cert,omitempty"`
+	CertNS  int                 `json:"certNetShield,omitempty"`
+	// A second key for probes. A server treats one key as one peer, so a
+	// probe with the connection's key would take over the live tunnel.
+	ProbeKeySeed string               `json:"probeKeySeed,omitempty"`
+	ProbeCert    *proton.Certificate  `json:"probeCert,omitempty"`
+	Settings     Settings             `json:"settings"`
+	Plan         string               `json:"plan,omitempty"`
+	MaxTier      int                  `json:"maxTier"`
+	Ports        proton.ProtocolPorts `json:"ports"`
 }
 
 const stateFile = "state.json"

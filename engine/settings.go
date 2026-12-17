@@ -219,3 +219,16 @@ func (m *domainMatcher) match(name string) string {
 	}
 	return ""
 }
+
+// usesProbe reports whether any route picks its server by probe.
+func (s Settings) usesProbe() bool {
+	if s.Default.Mode == ModeProbe {
+		return true
+	}
+	for _, d := range s.DomainSets {
+		if d.Enabled && d.Selection.Mode == ModeProbe {
+			return true
+		}
+	}
+	return false
+}

@@ -72,7 +72,7 @@ func TestDaemonEndToEnd(t *testing.T) {
 
 	sock := filepath.Join(dir, "smartvpnd.sock")
 	start := func() *exec.Cmd {
-		cmd := exec.Command(bin, "-state", state, "-socket", sock, "-gid", "0", "-api", api.URL, "-no-protect")
+		cmd := exec.Command(bin, "-state", state, "-socket", sock, "-gid", "0", "-api", api.URL, "-no-protect", "-probe-main-key")
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)

@@ -33,6 +33,9 @@ type Options struct {
 	API *proton.Client
 	// Prober overrides the default probe runner (tests).
 	Prober Prober
+	// ProbeWithMainKey probes with the connection's key instead of a
+	// separate one. Only for tests against servers that know one key.
+	ProbeWithMainKey bool
 }
 
 // Engine is the VPN core. One engine runs inside each host: the packet
@@ -46,6 +49,7 @@ type Engine struct {
 	mu    sync.Mutex
 	st    state
 	key   *proton.KeyPair
+	pkey  *proton.KeyPair
 	logic []proton.LogicalServer
 	logAt time.Time
 
@@ -108,7 +112,7 @@ func New(opts Options) (*Engine, error) {
 	}
 	e.prober = opts.Prober
 	if e.prober == nil {
-		e.prober = &netProber{cfg: e.tunnelConfig, logf: opts.Logf}
+		e.prober = &netProber{cfg: e.probeConfig, logf: opts.Logf}
 	}
 	return e, nil
 }
@@ -136,7 +140,7 @@ func (e *Engine) Reload() error {
 	}
 	e.mu.Lock()
 	e.st = st
-	e.key = nil
+	e.key, e.pkey = nil, nil
 	e.mu.Unlock()
 	if st.Session != nil {
 		e.api.SetSession(st.Session)
@@ -201,6 +205,60 @@ func (e *Engine) keyPair() (*proton.KeyPair, error) {
 	return k, nil
 }
 
+// probeKeyPair returns the key used for probes, making one if needed.
+func (e *Engine) probeKeyPair() (*proton.KeyPair, error) {
+	if e.opts.ProbeWithMainKey {
+		return e.keyPair()
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pkey != nil {
+		return e.pkey, nil
+	}
+	if e.st.ProbeKeySeed != "" {
+		if k, err := proton.KeyPairFromSeed(e.st.ProbeKeySeed); err == nil {
+			e.pkey = k
+			return k, nil
+		}
+	}
+	k, err := proton.NewKeyPair()
+	if err != nil {
+		return nil, err
+	}
+	e.pkey = k
+	e.st.ProbeKeySeed = k.SeedBase64()
+	e.st.ProbeCert = nil
+	return k, nil
+}
+
+// ensureProbeCert registers the probe key with Proton when it has no
+// valid certificate. Probes use no NetShield filtering.
+func (e *Engine) ensureProbeCert(ctx context.Context) error {
+	if e.opts.ProbeWithMainKey {
+		return nil
+	}
+	k, err := e.probeKeyPair()
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	cert := e.st.ProbeCert
+	e.mu.Unlock()
+	if cert != nil && time.Now().Unix() < cert.RefreshTime {
+		return nil
+	}
+	lvl := 0
+	c, err := e.api.RequestCertificate(ctx, k, e.opts.DeviceName+" (probe)", 7*24*60, &proton.CertificateFeatures{NetShieldLevel: &lvl})
+	if err != nil {
+		return fmt.Errorf("register probe key with Proton: %w", err)
+	}
+	e.mu.Lock()
+	e.st.ProbeCert = c
+	e.mu.Unlock()
+	e.save()
+	return nil
+}
+
 // PublicKey returns the client's WireGuard public key (base64).
 func (e *Engine) PublicKey() (string, error) {
 	k, err := e.keyPair()
@@ -240,6 +298,11 @@ func (e *Engine) ensureAccount(ctx context.Context) error {
 	}
 	if needPlan {
 		if err := e.refreshAccount(ctx); err != nil {
+			return err
+		}
+	}
+	if e.Settings().usesProbe() {
+		if err := e.ensureProbeCert(ctx); err != nil {
 			return err
 		}
 	}
@@ -307,6 +370,16 @@ func (e *Engine) Logicals(ctx context.Context, force bool) ([]proton.LogicalServ
 // tunnelConfig builds the WireGuard config for an endpoint.
 func (e *Engine) tunnelConfig(ep Endpoint) tunnel.Config {
 	k, _ := e.keyPair()
+	return e.configWith(k, ep)
+}
+
+// probeConfig is tunnelConfig with the probe key.
+func (e *Engine) probeConfig(ep Endpoint) tunnel.Config {
+	k, _ := e.probeKeyPair()
+	return e.configWith(k, ep)
+}
+
+func (e *Engine) configWith(k *proton.KeyPair, ep Endpoint) tunnel.Config {
 	e.mu.Lock()
 	s, ports := e.st.Settings, e.st.Ports
 	e.mu.Unlock()
@@ -667,6 +740,9 @@ func (e *Engine) Probe(ctx context.Context, sel Selection) ([]ProbeResult, error
 		return nil, errors.New("this selection has no probe")
 	}
 	if err := e.ensureAccount(ctx); err != nil {
+		return nil, err
+	}
+	if err := e.ensureProbeCert(ctx); err != nil {
 		return nil, err
 	}
 	logic, err := e.Logicals(ctx, false)

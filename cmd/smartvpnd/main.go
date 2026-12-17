@@ -30,6 +30,7 @@ var (
 	// For end-to-end tests against local stand-ins for Proton.
 	apiURL    = flag.String("api", "", "Proton API base URL (tests only)")
 	noProtect = flag.Bool("no-protect", false, "don't pin tunnel sockets to the physical interface (tests only)")
+	probeMain = flag.Bool("probe-main-key", false, "probe with the connection's key (tests only)")
 )
 
 type daemon struct {
@@ -77,6 +78,8 @@ func main() {
 		Logf:     logs.Logf,
 		Logs:     logs,
 		API:      api,
+
+		ProbeWithMainKey: *probeMain,
 	})
 	if err != nil {
 		log.Fatal(err)

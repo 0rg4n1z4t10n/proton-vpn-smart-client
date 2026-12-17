@@ -39,7 +39,7 @@ func fakeAPI(t *testing.T, servers []*fakeproton.Server) *proton.Client {
 
 func TestEngineRoutesDomainSets(t *testing.T) {
 	api := proton.NewClient()
-	e, err := New(Options{API: api, Logf: tunnel.TestLogf(t)})
+	e, err := New(Options{API: api, Logf: tunnel.TestLogf(t), ProbeWithMainKey: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,4 +147,28 @@ func mustB64(t *testing.T, s string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// Probes must not use the connection's key: a server treats one key as one
+// peer, so a probe would take over the live tunnel.
+func TestProbeUsesItsOwnKey(t *testing.T) {
+	dir := t.TempDir()
+	e, err := New(Options{StateDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := Endpoint{Logical: "CH#1", Entry: netip.MustParseAddr("192.0.2.1")}
+	live, probe := e.tunnelConfig(ep), e.probeConfig(ep)
+	if live.PrivateKey == probe.PrivateKey {
+		t.Fatal("probe uses the connection's key")
+	}
+	// Both keys survive a restart.
+	e.save()
+	e2, err := New(Options{StateDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e2.tunnelConfig(ep).PrivateKey != live.PrivateKey || e2.probeConfig(ep).PrivateKey != probe.PrivateKey {
+		t.Fatal("keys changed after reload")
+	}
 }
