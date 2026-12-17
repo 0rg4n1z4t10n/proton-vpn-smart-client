@@ -1,0 +1,47 @@
+# Builds the Apple TV app (unsigned, see docs/tvos.md) with
+# scripts/build-tvos.sh. On its own (pushes, pull requests) it also runs the
+# app on an Apple TV simulator and keeps screenshots as the "tvos-smoke"
+# artifact. release.yml calls it with a version and publishes "tvos-dist".
+name: tvOS
+
+on:
+  push:
+    branches: [master, "tvos/**"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  tvos:
+    name: App (tvOS)
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ inputs.version || '0.0.0-ci' }}
+      SMOKE_TEST: ${{ inputs.version == '' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build
+        run: scripts/build-tvos.sh "$VERSION" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tvos-dist
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always() && env.SMOKE_TEST == '1'
+        with:
+          name: tvos-smoke
+          path: build/tvos/screenshots/
+          if-no-files-found: ignore
