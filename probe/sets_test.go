@@ -73,9 +73,12 @@ func TestSchedulerHysteresis(t *testing.T) {
 		t.Fatalf("first choice: %+v", changes)
 	}
 
-	// CH#2 becomes a little faster: within the margin, no switch.
-	f.set("CH#1", behavior{delay: 50 * time.Millisecond})
-	f.set("CH#2", behavior{delay: 45 * time.Millisecond})
+	// CH#2 becomes a little faster: within the margin, no switch. The
+	// delays are long enough that a busy runner's jitter (tens of ms) can't
+	// make CH#2 look 20% faster: with 50 vs 45 ms it did once, that run
+	// counted as a win, and the next phase switched after one run.
+	f.set("CH#1", behavior{delay: 300 * time.Millisecond})
+	f.set("CH#2", behavior{delay: 280 * time.Millisecond})
 	s.RunOnce(ctx, set)
 	s.RunOnce(ctx, set)
 	if len(changes) != 1 {
@@ -83,7 +86,7 @@ func TestSchedulerHysteresis(t *testing.T) {
 	}
 
 	// CH#2 is now much faster: switch only after two winning runs.
-	f.set("CH#1", behavior{delay: 150 * time.Millisecond})
+	f.set("CH#1", behavior{delay: 300 * time.Millisecond})
 	f.set("CH#2", behavior{delay: 5 * time.Millisecond})
 	s.RunOnce(ctx, set)
 	if len(changes) != 1 {
