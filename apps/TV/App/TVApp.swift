@@ -4,6 +4,13 @@ import SwiftUI
 struct SmartVPNTVApp: App {
     @StateObject private var model = AppModel(client: BackedUpClient(TunnelClient()))
 
+    init() {
+        // A write to a closed pipe or socket should fail, not end the app.
+        // The Go engine exits on SIGPIPE when stderr is a closed pipe, which
+        // happened when the Simulator's output relay went away.
+        signal(SIGPIPE, SIG_IGN)
+    }
+
     var body: some Scene {
         WindowGroup {
             TVRootView().environmentObject(model)
