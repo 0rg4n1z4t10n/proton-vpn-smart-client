@@ -100,6 +100,53 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// How a route's choice reads in the lists, in title case.
+    func routeLabel(_ sel: Selection) -> String {
+        switch sel.mode {
+        case .manual: return "Manual · \(sel.server ?? "No Server Picked")"
+        case .direct: return "Direct (No VPN)"
+        case .probe: return "Best by Probe in \(Countries.name(sel.country ?? ""))"
+        case .fastest:
+            guard let c = sel.country, !c.isEmpty else { return "Fastest Anywhere" }
+            return "Fastest in \(Countries.name(c))"
+        }
+    }
+
+    /// Everything outside the domain sets skips the VPN.
+    var rulesOnly: Bool { settings.defaultSelection.mode == .direct }
+
+    /// The enabled domain sets that go through the VPN.
+    var vpnSets: [DomainSet] {
+        (settings.domainSets ?? []).filter { $0.enabled && $0.selection.mode != .direct }
+    }
+
+    /// The choice behind a route: "" is everything else.
+    func selection(forRoute id: String) -> Selection? {
+        id.isEmpty ? settings.defaultSelection : settings.domainSets?.first { $0.id == id }?.selection
+    }
+
+    /// Sends everything outside the domain sets straight to the internet.
+    func setEverythingElseDirect() async {
+        await setEverythingElse(Selection(mode: .direct))
+    }
+
+    /// Changes where everything outside the domain sets goes, without
+    /// connecting.
+    func setEverythingElse(_ sel: Selection) async {
+        var s = settings
+        var new = sel
+        new.secureCore = s.defaultSelection.secureCore
+        if sel.mode == .direct { new.secureCore = nil }
+        s.defaultSelection = new
+        if s != settings { await save(s) }
+    }
+
+    /// The country the default route last used, kept when it goes direct.
+    var lastVPNCountry: String? {
+        let c = settings.defaultSelection.country
+        return (c?.isEmpty ?? true) ? nil : c
+    }
+
     /// Whether the default route points at a country (nil: anywhere) by
     /// score or probe.
     func isCurrent(country: String?) -> Bool {

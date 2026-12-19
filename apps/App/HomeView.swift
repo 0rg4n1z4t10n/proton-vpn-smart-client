@@ -35,7 +35,8 @@ struct StatusHeader: View {
         if model.busy { return .working }
         if model.status.connected {
             let ready = model.status.paths?.contains { $0.server != nil } ?? false
-            return ready ? .protected : .working
+            if !ready && !model.vpnSets.isEmpty { return .working }
+            return model.rulesOnly ? .rules : (ready ? .protected : .working)
         }
         return .unprotected
     }
@@ -86,15 +87,15 @@ struct StatusHeader: View {
                 if model.status.connected {
                     Divider()
                     HStack(spacing: 0) {
-                        Metric(title: "Time") {
+                        Metric(title: "Connected") {
                             if let since = Dates.parse(model.status.since) {
                                 Text(since, style: .timer)
                             } else {
                                 Text("—")
                             }
                         }
-                        Metric(title: "Down") { Text(Bytes.text(totals.rx)) }
-                        Metric(title: "Up") { Text(Bytes.text(totals.tx)) }
+                        Metric(title: "Total Down") { Text(Bytes.text(totals.rx)) }
+                        Metric(title: "Total Up") { Text(Bytes.text(totals.tx)) }
                         if model.settings.portForwarding == true {
                             Metric(title: "Port") { Text(model.status.forwardedPort.map { String($0) } ?? "…") }
                         }
@@ -102,14 +103,10 @@ struct StatusHeader: View {
                     if model.settings.portForwarding == true, model.status.forwardedPort == nil, let e = model.status.portForwardError {
                         Text(e).font(.caption).foregroundStyle(.orange)
                     }
-                } else {
-                    Button {
-                        Task { await model.quickConnect() }
-                    } label: {
-                        Label("Quick Connect to the Fastest Server", systemImage: "bolt.fill")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(model.busy)
+                }
+                if !compact {
+                    Divider()
+                    EverythingElseControl()
                 }
 
                 if let e = model.errorMessage {
@@ -123,8 +120,16 @@ struct StatusHeader: View {
     private var subtitle: String {
         let proto = VPNProtocol(rawValue: model.status.`protocol` ?? "")?.label ?? "WireGuard"
         let tr = Transport(rawValue: model.status.transport ?? "")?.label ?? ""
-        if model.status.connected, let p = model.status.paths?.first(where: { $0.id.isEmpty }) ?? model.status.paths?.first {
-            if let server = p.server {
+        if model.rulesOnly {
+            let names = model.vpnSets.map(\.name)
+            if names.isEmpty { return "No VPN: no domain set uses it, and everything else goes direct" }
+            let list = names.count <= 2 ? names.joined(separator: " and ") : "\(names[0]), \(names[1]) and \(names.count - 2) more"
+            return model.status.connected
+                ? "\(list) through the VPN · everything else direct"
+                : "When connected: \(list) through the VPN, everything else direct"
+        }
+        if model.status.connected {
+            if let p = model.status.paths?.first(where: { $0.id.isEmpty }), let server = p.server {
                 return "\(Countries.flag(p.country ?? "")) \(server) · \(proto) \(tr)"
             }
             return "Finding a server…"
@@ -254,10 +259,11 @@ struct StatusHero: View {
 }
 
 enum HeroState {
-    case protected, unprotected, working
+    case protected, rules, unprotected, working
     var color: Color {
         switch self {
         case .protected: return .green
+        case .rules: return .blue
         case .unprotected: return .orange
         case .working: return .secondary
         }
@@ -265,6 +271,7 @@ enum HeroState {
     var symbol: String {
         switch self {
         case .protected: return "lock.shield.fill"
+        case .rules: return "arrow.triangle.branch"
         case .unprotected: return "power"
         case .working: return "hourglass"
         }
@@ -272,25 +279,110 @@ enum HeroState {
     var title: String {
         switch self {
         case .protected: return "Protected"
+        case .rules: return "Rules Only"
         case .unprotected: return "Not Protected"
         case .working: return "Connecting…"
         }
     }
 }
 
-/// Where each domain set goes, shown only when there are domain sets.
+/// Where traffic goes: everything else, then each domain set, with the
+/// server it uses now and its traffic. Shown when there are domain sets.
 struct RoutesSummary: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        let sets = (model.status.paths ?? []).filter { !$0.id.isEmpty }
-        if model.status.connected && !sets.isEmpty {
+        let sets = (model.settings.domainSets ?? []).filter(\.enabled)
+        if !sets.isEmpty {
             Card {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Domain Sets").font(.headline)
-                    ForEach(sets) { PathRow(path: $0) }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Routes").font(.headline).padding(.bottom, 6)
+                    RouteRow(id: "", name: "Everything Else")
+                    ForEach(sets) { set in
+                        Divider()
+                        RouteRow(id: set.id, name: set.name)
+                    }
                 }
             }
+        }
+    }
+}
+
+/// One route: its name and choice, the server it uses now, its traffic,
+/// and how many resolved addresses follow it.
+struct RouteRow: View {
+    @EnvironmentObject var model: AppModel
+    let id: String
+    let name: String
+
+    var body: some View {
+        let sel = model.selection(forRoute: id)
+        let path = model.status.paths?.first { $0.id == id }
+        let direct = sel?.mode == .direct
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: direct ? "arrow.up.right" : "lock.fill")
+                .foregroundStyle(direct ? Color.secondary : Color.green)
+                .frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name)
+                Text(sel.map(model.routeLabel) ?? "")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let e = path?.error, !e.isEmpty {
+                    Text(e).font(.caption).foregroundStyle(.orange)
+                }
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 3) {
+                if direct {
+                    Text("Direct").foregroundStyle(.secondary)
+                } else if !model.status.connected {
+                    Text("Not Connected").foregroundStyle(.secondary)
+                } else if let s = path?.server {
+                    Text("\(Countries.flag(path?.country ?? "")) \(s)").monospacedDigit()
+                } else {
+                    Text("Connecting…").foregroundStyle(.secondary)
+                }
+                if model.status.connected, let p = path, !direct {
+                    HStack(spacing: 8) {
+                        Text("↓ \(Bytes.text(p.rxBytes ?? 0)) ↑ \(Bytes.text(p.txBytes ?? 0))")
+                        if let n = p.pinnedAddresses, n > 0, !id.isEmpty {
+                            Text("\(n) resolved address\(n == 1 ? "" : "es")")
+                                .help("IP addresses that this set's domains resolved to; traffic to them follows this route.")
+                        }
+                    }
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+/// Where everything outside the domain sets goes: straight to the
+/// internet, or through the VPN by the default route's choice.
+struct EverythingElseControl: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        HStack {
+            Text("Everything Else").font(.callout)
+            Spacer()
+            Menu {
+                Button("Direct (No VPN)") { Task { await model.setEverythingElseDirect() } }
+                Button("Fastest Anywhere") { Task { await model.setEverythingElse(Selection(mode: .fastest)) } }
+                if let c = model.lastVPNCountry {
+                    Button("Fastest in \(Countries.name(c))") { Task { await model.setEverythingElse(Selection(mode: .fastest, country: c)) } }
+                }
+                Divider()
+                Text("Or pick a location below")
+            } label: {
+                Text(model.routeLabel(model.settings.defaultSelection))
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            #endif
+            .disabled(model.busy)
         }
     }
 }
@@ -317,6 +409,11 @@ struct LocationList: View {
                     .help("Refresh Server List")
                 }
                 .padding(.bottom, 8)
+                if model.rulesOnly {
+                    Text("Everything else goes direct now. Picking a location here sends it through the VPN.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .padding(.bottom, 8)
+                }
                 TextField("Search countries", text: $search)
                     .textFieldStyle(.roundedBorder)
                     .padding(.bottom, 8)

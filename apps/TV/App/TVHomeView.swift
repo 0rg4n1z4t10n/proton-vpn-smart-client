@@ -17,10 +17,11 @@ struct TVHomeView: View {
                 .frame(width: 560)
                 .padding(.top, 40)
             List {
-                let sets = (model.status.paths ?? []).filter { !$0.id.isEmpty }
-                if model.status.connected && !sets.isEmpty {
-                    Section("Domain Sets") {
-                        ForEach(sets) { TVPathRow(path: $0) }
+                let sets = (model.settings.domainSets ?? []).filter(\.enabled)
+                if !sets.isEmpty {
+                    Section("Routes") {
+                        TVRouteRow(id: "", name: "Everything Else")
+                        ForEach(sets) { TVRouteRow(id: $0.id, name: $0.name) }
                     }
                 }
                 Section("Locations") {
@@ -71,7 +72,8 @@ struct TVStatusHero: View {
         if model.busy { return .working }
         if model.status.connected {
             let ready = model.status.paths?.contains { $0.server != nil } ?? false
-            return ready ? .protected : .working
+            if !ready && !model.vpnSets.isEmpty { return .working }
+            return model.rulesOnly ? .rules : (ready ? .protected : .working)
         }
         return .unprotected
     }
@@ -137,8 +139,16 @@ struct TVStatusHero: View {
     private var subtitle: String {
         let proto = VPNProtocol(rawValue: model.status.`protocol` ?? "")?.label ?? "WireGuard"
         let tr = Transport(rawValue: model.status.transport ?? "")?.label ?? ""
-        if model.status.connected, let p = model.status.paths?.first(where: { $0.id.isEmpty }) ?? model.status.paths?.first {
-            if let server = p.server {
+        if model.rulesOnly {
+            let names = model.vpnSets.map(\.name)
+            if names.isEmpty { return "No VPN: no domain set uses it, and everything else goes direct" }
+            let list = names.count <= 2 ? names.joined(separator: " and ") : "\(names[0]), \(names[1]) and \(names.count - 2) more"
+            return model.status.connected
+                ? "\(list) through the VPN · everything else direct"
+                : "When connected: \(list) through the VPN, everything else direct"
+        }
+        if model.status.connected {
+            if let p = model.status.paths?.first(where: { $0.id.isEmpty }), let server = p.server {
                 return "\(Countries.flag(p.country ?? "")) \(server) · \(proto) \(tr)"
             }
             return "Finding a server…"
@@ -257,10 +267,11 @@ struct TVConfigTextView: View {
 }
 
 enum TVHeroState {
-    case protected, unprotected, working
+    case protected, rules, unprotected, working
     var color: Color {
         switch self {
         case .protected: return .green
+        case .rules: return .blue
         case .unprotected: return .orange
         case .working: return .secondary
         }
@@ -268,6 +279,7 @@ enum TVHeroState {
     var symbol: String {
         switch self {
         case .protected: return "lock.shield.fill"
+        case .rules: return "arrow.triangle.branch"
         case .unprotected: return "power"
         case .working: return "hourglass"
         }
@@ -275,6 +287,7 @@ enum TVHeroState {
     var title: String {
         switch self {
         case .protected: return "Protected"
+        case .rules: return "Rules Only"
         case .unprotected: return "Not Protected"
         case .working: return "Connecting…"
         }
@@ -426,5 +439,48 @@ struct TVChoiceLabel: View {
             if current { Image(systemName: "checkmark").foregroundStyle(.green) }
         }
         .padding(.leading, 40)
+    }
+}
+
+
+/// One route on the TV: its name and choice, the server it uses now, its
+/// traffic, and how many resolved addresses follow it.
+struct TVRouteRow: View {
+    @EnvironmentObject var model: AppModel
+    let id: String
+    let name: String
+
+    var body: some View {
+        let sel = model.selection(forRoute: id)
+        let path = model.status.paths?.first { $0.id == id }
+        let direct = sel?.mode == .direct
+        HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name)
+                Text(sel.map(model.routeLabel) ?? "").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 4) {
+                if direct {
+                    Text("Direct").foregroundStyle(.secondary)
+                } else if !model.status.connected {
+                    Text("Not Connected").foregroundStyle(.secondary)
+                } else if let s = path?.server {
+                    Text("\(Countries.flag(path?.country ?? "")) \(s)")
+                } else {
+                    Text("Connecting…").foregroundStyle(.secondary)
+                }
+                if model.status.connected, let p = path, !direct {
+                    HStack(spacing: 16) {
+                        Text("↓ \(tvBytes(p.rxBytes ?? 0)) ↑ \(tvBytes(p.txBytes ?? 0))")
+                        if let n = p.pinnedAddresses, n > 0, !id.isEmpty {
+                            Text("\(n) resolved address\(n == 1 ? "" : "es")")
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .focusable()
     }
 }
