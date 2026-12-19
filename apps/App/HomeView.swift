@@ -354,18 +354,30 @@ struct CountryServers: View {
 
             ForEach(shown) { srv in
                 Divider()
-                Button {
-                    Task { await model.connect(server: srv) }
-                } label: {
-                    ServerRow(server: srv,
-                              current: sel.mode == .manual && sel.server == srv.name,
-                              ping: model.pings[srv.name],
-                              probe: model.lastProbe[srv.name],
-                              rate: model.rates[srv.name],
-                              pinged: !pinging)
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await model.connect(server: srv) }
+                    } label: {
+                        ServerRow(server: srv,
+                                  current: sel.mode == .manual && sel.server == srv.name,
+                                  ping: model.pings[srv.name],
+                                  probe: model.lastProbe[srv.name],
+                                  rate: model.rates[srv.name],
+                                  pinged: !pinging,
+                                  speed: model.speeds[srv.name],
+                                  testing: model.speedTesting == srv.name)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!srv.inPlan || !srv.online || model.busy)
+                    Button {
+                        Task { await model.speedTest(server: srv.name) }
+                    } label: {
+                        Image(systemName: "speedometer")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Test this server's speed (about 15 seconds, up to 35 MB)")
+                    .disabled(!srv.inPlan || !srv.online || model.speedTesting != nil)
                 }
-                .buttonStyle(.plain)
-                .disabled(!srv.inPlan || !srv.online || model.busy)
             }
             if all.isEmpty {
                 Text("No servers here in your plan.").font(.caption).foregroundStyle(.secondary).padding(.vertical, 6)
@@ -375,8 +387,8 @@ struct CountryServers: View {
                     .padding(.vertical, 6)
             }
             Text(model.status.connected
-                 ? "Ping is the time to open a connection to the server, measured while the VPN is on, so it can include the trip through the VPN. Speed is live traffic on the servers you use now."
-                 : "Ping is the time to open a connection to the server. Speed is live traffic on the servers you use now. Picking a server keeps the default route on it until you choose something else.")
+                 ? "Ping is the time to open a connection to the server, measured while the VPN is on, so it can include the trip through the VPN. \"now\" is live traffic on the servers you use. The speedometer runs a speed test on one server."
+                 : "Ping is the time to open a connection to the server. \"now\" is live traffic on the servers you use. The speedometer runs a speed test on one server. Picking a server keeps the default route on it until you choose something else.")
                 .font(.caption2).foregroundStyle(.secondary)
                 .padding(.top, 6)
         }
@@ -418,6 +430,8 @@ struct ServerRow: View {
     var probe: ProbeLine?
     var rate: TransferRate?
     var pinged = true
+    var speed: SpeedResult?
+    var testing = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -429,7 +443,8 @@ struct ServerRow: View {
                             .background(Color.secondary.opacity(0.15), in: Capsule())
                     }
                 }
-                Text(ServerStats.line(server: server, ping: ping, probe: probe, rate: rate, pinged: pinged))
+                Text(ServerStats.line(server: server, ping: ping, probe: probe, rate: rate, pinged: pinged,
+                                      speed: speed, testing: testing))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             Spacer()

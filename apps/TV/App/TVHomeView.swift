@@ -362,6 +362,9 @@ struct TVCountryServers: View {
             }
             Toggle("Show servers outside my plan", isOn: $showPaid)
                 .padding(.leading, 40)
+            Text("Press and hold a server to test its speed.")
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.leading, 40)
             ForEach(shown) { srv in
                 Button {
                     Task { await model.connect(server: srv) }
@@ -376,7 +379,8 @@ struct TVCountryServers: View {
                                 }
                             }
                             Text(ServerStats.line(server: srv, ping: model.pings[srv.name], probe: model.lastProbe[srv.name],
-                                                  rate: model.rates[srv.name], pinged: !pinging))
+                                                  rate: model.rates[srv.name], pinged: !pinging,
+                                                  speed: model.speeds[srv.name], testing: model.speedTesting == srv.name))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -390,6 +394,14 @@ struct TVCountryServers: View {
                 }
                 .disabled(!srv.inPlan || !srv.online || model.busy)
                 .opacity(srv.inPlan && srv.online ? 1 : 0.5)
+                .contextMenu {
+                    Button {
+                        Task { await model.speedTest(server: srv.name) }
+                    } label: {
+                        Label("Test speed", systemImage: "speedometer")
+                    }
+                    .disabled(model.speedTesting != nil)
+                }
             }
             if all.count > shown.count {
                 Button("Show all \(all.count) servers") { showAll = true }

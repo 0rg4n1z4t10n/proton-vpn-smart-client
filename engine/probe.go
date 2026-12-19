@@ -85,33 +85,12 @@ func (p *netProber) one(ctx context.Context, ep Endpoint, spec ProbeSpec) ProbeR
 	r := ProbeResult{Endpoint: ep}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(spec.TimeoutSeconds)*time.Second)
 	defer cancel()
-	var dial dialFunc
-	if p.ovpn != nil {
-		ocfg, use, err := p.ovpn(ep)
-		if err != nil {
-			r.Error = err.Error()
-			return r
-		}
-		if use {
-			n, err := dialOVPNNet(ctx, ocfg)
-			if err != nil {
-				r.Error = err.Error()
-				return r
-			}
-			defer n.Close()
-			dial = n.DialContext
-		}
+	dial, closeFn, err := p.open(ctx, ep)
+	if err != nil {
+		r.Error = err.Error()
+		return r
 	}
-	if dial == nil {
-		t, err := tunnel.NewNetTunnel(ctx, p.cfg(ep), p.logf)
-		if err != nil {
-			r.Error = err.Error()
-			return r
-		}
-		defer t.Close()
-		dial = t.DialContext
-	}
-	var err error
+	defer closeFn()
 	r.Status, r.Latency, err = runHTTPProbe(ctx, dial, spec)
 	if err != nil {
 		r.Error = err.Error()
@@ -119,6 +98,29 @@ func (p *netProber) one(ctx context.Context, ep Endpoint, spec ProbeSpec) ProbeR
 	}
 	r.OK = true
 	return r
+}
+
+// open starts a user-space tunnel to ep with the probe key (OpenVPN when
+// the settings use it) and returns its dialer.
+func (p *netProber) open(ctx context.Context, ep Endpoint) (dialFunc, func(), error) {
+	if p.ovpn != nil {
+		ocfg, use, err := p.ovpn(ep)
+		if err != nil {
+			return nil, nil, err
+		}
+		if use {
+			n, err := dialOVPNNet(ctx, ocfg)
+			if err != nil {
+				return nil, nil, err
+			}
+			return n.DialContext, func() { n.Close() }, nil
+		}
+	}
+	t, err := tunnel.NewNetTunnel(ctx, p.cfg(ep), p.logf)
+	if err != nil {
+		return nil, nil, err
+	}
+	return t.DialContext, func() { t.Close() }, nil
 }
 
 type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)

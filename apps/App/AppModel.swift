@@ -20,6 +20,9 @@ final class AppModel: ObservableObject {
     /// Live transfer rates in bytes per second by server name, for the
     /// servers carrying traffic now.
     @Published var rates: [String: TransferRate] = [:]
+    /// Speed test results by server name, and the server being tested now.
+    @Published var speeds: [String: SpeedResult] = [:]
+    @Published var speedTesting: String?
     private var lastCounters: [String: (rx: UInt64, tx: UInt64, at: Date)] = [:]
 
     private var pollTask: Task<Void, Never>?
@@ -156,6 +159,20 @@ final class AppModel: ObservableObject {
         guard !names.isEmpty else { return }
         if let r = try? await client.call(EngineRequest(cmd: "ping", names: names)), let p = r.pings {
             pings.merge(p) { _, new in new }
+        }
+    }
+
+    /// Runs a speed test on one server: a short tunnel with the probe key
+    /// (no new key or certificate), a few seconds of download and upload.
+    func speedTest(server: String) async {
+        guard speedTesting == nil else { return }
+        speedTesting = server
+        defer { speedTesting = nil }
+        do {
+            let r = try await client.call(EngineRequest(cmd: "speedtest", server: server))
+            if let s = r.speed { speeds[server] = s }
+        } catch {
+            speeds[server] = SpeedResult(server: server, error: error.localizedDescription)
         }
     }
 

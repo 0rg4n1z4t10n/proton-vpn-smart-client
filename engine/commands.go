@@ -36,6 +36,8 @@ type Request struct {
 	Config string `json:"config,omitempty"`
 	// ping: logical server names.
 	Names []string `json:"names,omitempty"`
+	// speedtest: one logical server name.
+	Server string `json:"server,omitempty"`
 }
 
 // Response is the reply. Error is empty on success.
@@ -50,7 +52,9 @@ type Response struct {
 	Probe             []ProbeLine        `json:"probe,omitempty"`
 	// Pings maps server names to round-trip times in milliseconds (ping).
 	Pings map[string]float64 `json:"pings,omitempty"`
-	Logs  []string           `json:"logs,omitempty"`
+	// Speed is a speed test's result (speedtest).
+	Speed *SpeedResult `json:"speed,omitempty"`
+	Logs  []string     `json:"logs,omitempty"`
 	// Config is the whole configuration as text (exportConfig, importConfig).
 	Config string `json:"config,omitempty"`
 }
@@ -212,6 +216,15 @@ func (e *Engine) Handle(ctx context.Context, r Request) Response {
 			return fail(err)
 		}
 		resp.Pings = pings
+	case "speedtest":
+		if r.Server == "" {
+			return fail(errors.New("server missing"))
+		}
+		res, err := e.SpeedTest(ctx, r.Server)
+		if err != nil {
+			return fail(err)
+		}
+		resp.Speed = &res
 	default:
 		return fail(errors.New("unknown command " + r.Cmd))
 	}

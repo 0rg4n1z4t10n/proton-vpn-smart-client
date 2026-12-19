@@ -138,6 +138,15 @@ struct ProbeLine: Codable, Identifiable, Equatable {
     var id: String { server }
 }
 
+/// One server's speed test, run on request through the probe key.
+struct SpeedResult: Codable, Equatable {
+    var server: String
+    var latencyMs: Double?
+    var downBps: Double?
+    var upBps: Double?
+    var error: String?
+}
+
 struct PathStatus: Codable, Identifiable, Equatable {
     var id: String
     var name: String
@@ -215,6 +224,8 @@ struct EngineRequest: Encodable {
     var config: String?
     /// ping: logical server names.
     var names: [String]?
+    /// speedtest: one logical server name.
+    var server: String?
 }
 
 struct EngineResponse: Decodable {
@@ -228,6 +239,7 @@ struct EngineResponse: Decodable {
     var servers: [ServerInfo]?
     var probe: [ProbeLine]?
     var pings: [String: Double]?
+    var speed: SpeedResult?
     var logs: [String]?
     var daemon: DaemonInfo?
 }

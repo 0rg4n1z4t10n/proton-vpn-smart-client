@@ -16,7 +16,8 @@ enum ServerFeature {
 
 /// The stats line under a server's name.
 enum ServerStats {
-    static func line(server: ServerInfo, ping: Double?, probe: ProbeLine?, rate: TransferRate?, pinged: Bool) -> String {
+    static func line(server: ServerInfo, ping: Double?, probe: ProbeLine?, rate: TransferRate?, pinged: Bool,
+                     speed: SpeedResult? = nil, testing: Bool = false) -> String {
         var parts: [String] = []
         if let c = server.city, !c.isEmpty { parts.append(c) }
         guard server.online else {
@@ -39,7 +40,16 @@ enum ServerStats {
             }
         }
         if let r = rate {
-            parts.append("↓ \(speed(r.down)) ↑ \(speed(r.up))")
+            parts.append("now ↓ \(Self.speed(r.down)) ↑ \(Self.speed(r.up))")
+        }
+        if testing {
+            parts.append("testing speed…")
+        } else if let t = speed {
+            if let e = t.error, (t.downBps ?? 0) == 0 {
+                parts.append("speed test failed: \(e)")
+            } else {
+                parts.append("test ↓ \(Self.speed(t.downBps ?? 0)) ↑ \(Self.speed(t.upBps ?? 0))")
+            }
         }
         return parts.joined(separator: " · ")
     }
