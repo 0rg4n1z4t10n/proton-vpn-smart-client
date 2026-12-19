@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,6 +34,9 @@ type APIError struct {
 	// RetryAfter is the wait the server asked for in its Retry-After header,
 	// or zero.
 	RetryAfter time.Duration `json:"-"`
+	// Method and Path name the request that failed.
+	Method string `json:"-"`
+	Path   string `json:"-"`
 }
 
 // RateLimited reports whether err is Proton asking the client to slow down
@@ -65,7 +69,23 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 }
 
 func (e *APIError) Error() string {
+	if e.Path != "" {
+		return fmt.Sprintf("proton api: %s (code %d, http %d, %s %s)", e.Message, e.Code, e.HTTPStatus, e.Method, e.Path)
+	}
 	return fmt.Sprintf("proton api: %s (code %d, http %d)", e.Message, e.Code, e.HTTPStatus)
+}
+
+// AppRefused reports whether Proton may have refused the request because of
+// the app identity in x-pm-appversion: an unsupported or invalid version, or
+// "Operation not allowed" on a sign-in step.
+func (e *APIError) AppRefused() bool {
+	switch e.Code {
+	case CodeAppVersionUnsupported, CodeAppVersionInvalid, CodeAppVersionBad:
+		return true
+	case CodeOperationNotAllowed:
+		return strings.HasPrefix(e.Path, "/auth")
+	}
+	return false
 }
 
 // Well known API error codes.
@@ -74,6 +94,9 @@ const (
 	CodeMultiOK               = 1001
 	CodeHumanVerification     = 9001
 	CodeAppVersionUnsupported = 5003
+	CodeAppVersionInvalid     = 5001
+	CodeAppVersionBad         = 5002
+	CodeOperationNotAllowed   = 8004
 	CodeInvalidRefreshToken   = 10013
 	CodeWrongPassword         = 8002
 )
@@ -96,6 +119,8 @@ type Client struct {
 	AppVersion string
 	UserAgent  string
 	HTTP       *http.Client
+
+	appVer atomic.Pointer[string]
 
 	mu      sync.Mutex
 	session *Session
@@ -147,6 +172,26 @@ type requestOpts struct {
 	noRefresh bool
 }
 
+// SetAppVersion changes the x-pm-appversion header while the client is in
+// use; "" goes back to AppVersion.
+func (c *Client) SetAppVersion(v string) {
+	if v == "" {
+		c.appVer.Store(nil)
+		return
+	}
+	c.appVer.Store(&v)
+}
+
+// CurrentAppVersion is the x-pm-appversion value requests carry now.
+func (c *Client) CurrentAppVersion() string { return c.appVersion() }
+
+func (c *Client) appVersion() string {
+	if v := c.appVer.Load(); v != nil {
+		return *v
+	}
+	return c.AppVersion
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body, out any, opts requestOpts) error {
 	err := c.doOnce(ctx, method, path, body, out, opts)
 	var apiErr *APIError
@@ -173,7 +218,7 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body, out any,
 		return err
 	}
 	req.Header.Set("Accept", "application/vnd.protonmail.v1+json")
-	req.Header.Set("x-pm-appversion", c.AppVersion)
+	req.Header.Set("x-pm-appversion", c.appVersion())
 	req.Header.Set("User-Agent", c.UserAgent)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -200,6 +245,7 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body, out any,
 	_ = json.Unmarshal(data, &env)
 	if resp.StatusCode >= 400 || (env.Code != 0 && env.Code != CodeOK && env.Code != CodeMultiOK) {
 		env.HTTPStatus = resp.StatusCode
+		env.Method, env.Path = method, path
 		env.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 		if env.Message == "" {
 			env.Message = http.StatusText(resp.StatusCode)

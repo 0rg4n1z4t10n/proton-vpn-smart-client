@@ -123,6 +123,9 @@ func New(opts Options) (*Engine, error) {
 	if st.Session != nil {
 		e.api.SetSession(st.Session)
 	}
+	if st.AppVersion != "" {
+		e.api.SetAppVersion(st.AppVersion)
+	}
 	e.api.OnSessionChange = func(s *proton.Session) {
 		e.mu.Lock()
 		e.st.Session = s

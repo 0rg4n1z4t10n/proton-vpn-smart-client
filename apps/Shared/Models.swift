@@ -135,6 +135,7 @@ struct EngineStatus: Codable, Equatable {
     var since: String?
     var transport: String?
     var paths: [PathStatus]?
+    var appVersion: String?
 }
 
 struct ServerInfo: Codable, Identifiable, Equatable {
@@ -175,6 +176,8 @@ struct EngineRequest: Encodable {
     var refresh: Bool?
     var settings: Settings?
     var selection: Selection?
+    /// Replaces the app identity Proton gets (x-pm-appversion); "" resets it.
+    var appVersion: String?
 }
 
 struct EngineResponse: Decodable {

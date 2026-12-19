@@ -106,8 +106,8 @@ func main() {
 		}
 		fmt.Fprintln(os.Stderr, "vpnprobe:", err)
 		var api *proton.APIError
-		if errors.As(err, &api) && api.Code == proton.CodeAppVersionUnsupported {
-			fmt.Fprintln(os.Stderr, "hint: Proton refused the app version header; try -app-version with another value.")
+		if errors.As(err, &api) && api.AppRefused() {
+			fmt.Fprintln(os.Stderr, "hint: Proton may have refused the app identity (x-pm-appversion); try -app-version with another value.")
 		}
 		os.Exit(1)
 	}

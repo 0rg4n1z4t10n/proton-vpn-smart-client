@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
 )
@@ -19,6 +21,9 @@ type Request struct {
 	Password string `json:"password,omitempty"`
 	HVToken  string `json:"hvToken,omitempty"`
 	HVType   string `json:"hvType,omitempty"`
+	// AppVersion, when present, replaces the x-pm-appversion header from
+	// now on; "" goes back to the default.
+	AppVersion *string `json:"appVersion,omitempty"`
 	// submit2fa
 	Code string `json:"code,omitempty"`
 	// servers
@@ -97,6 +102,9 @@ func (e *Engine) Handle(ctx context.Context, r Request) Response {
 			return fail(err)
 		}
 	case "login":
+		if r.AppVersion != nil {
+			e.setAppVersion(*r.AppVersion)
+		}
 		pw := []byte(r.Password)
 		_, err := e.api.Login(ctx, r.Username, pw, proton.LoginOptions{HumanVerificationToken: r.HVToken, HumanVerificationType: r.HVType})
 		for i := range pw {
@@ -109,7 +117,7 @@ func (e *Engine) Handle(ctx context.Context, r Request) Response {
 			resp.Error = "Proton asks you to confirm you're human"
 			return resp
 		case err != nil:
-			return fail(err)
+			return fail(explainLogin(err, e.api.CurrentAppVersion()))
 		}
 		e.forgetAccount()
 		if s := e.api.Session(); s != nil && s.Needs2FA {
@@ -210,4 +218,27 @@ func serverInfos(logic []proton.LogicalServer, maxTier int) []ServerInfo {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Country < out[j].Country })
 	return out
+}
+
+// setAppVersion changes the x-pm-appversion header and remembers it.
+func (e *Engine) setAppVersion(v string) {
+	v = strings.TrimSpace(v)
+	if v == proton.DefaultAppVersion {
+		v = ""
+	}
+	e.mu.Lock()
+	e.st.AppVersion = v
+	e.mu.Unlock()
+	e.api.SetAppVersion(v)
+	e.save()
+}
+
+// explainLogin adds a plain hint to a sign-in error that may come from
+// Proton refusing the app identity.
+func explainLogin(err error, appVersion string) error {
+	var api *proton.APIError
+	if !errors.As(err, &api) || !api.AppRefused() {
+		return err
+	}
+	return fmt.Errorf("%w. Proton may not accept the app identity this app sends (%q). You can change it under Advanced and sign in again", err, appVersion)
 }

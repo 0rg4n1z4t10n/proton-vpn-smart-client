@@ -28,6 +28,8 @@ type state struct {
 	MaxTier      int                  `json:"maxTier"`
 	Ports        proton.ProtocolPorts `json:"ports"`
 	OpenVPNPorts proton.ProtocolPorts `json:"openVPNPorts"`
+	// AppVersion replaces the x-pm-appversion header when set.
+	AppVersion string `json:"appVersion,omitempty"`
 }
 
 const stateFile = "state.json"

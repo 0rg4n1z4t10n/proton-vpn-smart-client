@@ -87,9 +87,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func signIn(username: String, password: String, hvToken: String? = nil, hvType: String? = nil) async {
+    func signIn(username: String, password: String, hvToken: String? = nil, hvType: String? = nil, appVersion: String? = nil) async {
         await run {
-            let r = try await self.client.call(EngineRequest(cmd: "login", username: username, password: password, hvToken: hvToken, hvType: hvType))
+            let r = try await self.client.call(EngineRequest(cmd: "login", username: username, password: password, hvToken: hvToken, hvType: hvType, appVersion: appVersion))
             if let hv = r.humanVerification {
                 self.humanVerification = hv
                 return

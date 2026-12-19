@@ -12,6 +12,8 @@ type Status struct {
 	Transport string       `json:"transport"`
 	Protocol  string       `json:"protocol"`
 	Paths     []PathStatus `json:"paths,omitempty"`
+	// AppVersion is the x-pm-appversion header Proton gets.
+	AppVersion string `json:"appVersion"`
 }
 
 // PathStatus is where the default route or one domain set goes.
@@ -58,13 +60,15 @@ func probeLines(rs []ProbeResult) []ProbeLine {
 // Status reports the engine's state.
 func (e *Engine) Status() Status {
 	sess := e.api.Session()
+	appVersion := e.api.CurrentAppVersion()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	st := Status{
-		SignedIn:  sess != nil && !sess.Anonymous && !sess.Needs2FA,
-		Plan:      e.st.Plan,
-		Transport: string(e.st.Settings.transport()),
-		Protocol:  e.st.Settings.protocol(),
+		SignedIn:   sess != nil && !sess.Anonymous && !sess.Needs2FA,
+		Plan:       e.st.Plan,
+		Transport:  string(e.st.Settings.transport()),
+		Protocol:   e.st.Settings.protocol(),
+		AppVersion: appVersion,
 	}
 	if sess != nil {
 		st.Username = sess.Username
