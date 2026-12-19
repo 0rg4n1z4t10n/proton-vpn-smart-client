@@ -57,6 +57,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Whether the default route points at a country (nil: anywhere) by
+    /// score or probe.
+    func isCurrent(country: String?) -> Bool {
+        let sel = settings.defaultSelection
+        return (sel.mode == .fastest || sel.mode == .probe) && (sel.country ?? "") == (country ?? "")
+    }
+
     /// Connects to the best server anywhere in the plan.
     func quickConnect() async { await connect(country: nil) }
 
@@ -64,8 +71,7 @@ final class AppModel: ObservableObject {
     /// connects. A probe set up for the default route is kept when the
     /// country changes.
     func connect(country: String?) async {
-        var s = settings
-        var sel = s.defaultSelection
+        var sel = settings.defaultSelection
         if sel.mode == .probe, country != nil, sel.probe != nil {
             sel.country = country
         } else {
@@ -73,6 +79,24 @@ final class AppModel: ObservableObject {
         }
         sel.city = nil
         sel.server = nil
+        await connect(selection: sel)
+    }
+
+    /// Connects the default route to one server.
+    func connect(server: ServerInfo) async {
+        await connect(selection: Selection(mode: .manual, country: server.country, server: server.name))
+    }
+
+    /// The best server in a country by the probe set up for the default
+    /// route; nil when no probe is set up.
+    func probeSelection(country: String) -> Selection? {
+        guard let probe = settings.defaultSelection.probe, !probe.url.isEmpty else { return nil }
+        return Selection(mode: .probe, country: country, secureCore: settings.defaultSelection.secureCore, probe: probe)
+    }
+
+    /// Points the default route at a selection and connects.
+    func connect(selection sel: Selection) async {
+        var s = settings
         s.defaultSelection = sel
         if s != settings { await save(s) }
         if errorMessage == nil && !status.connected { await connect() }

@@ -196,7 +196,13 @@ struct LocationList: View {
                 LocationRow(code: nil, count: model.servers.filter { $0.inPlan && $0.online }.count, locked: false)
                 ForEach(filtered, id: \.code) { c in
                     Divider()
-                    LocationRow(code: c.code, count: c.count, locked: c.locked)
+                    NavigationLink {
+                        CountryServersView(code: c.code)
+                    } label: {
+                        LocationLabel(code: c.code, count: c.count, locked: c.locked, current: model.isCurrent(country: c.code))
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(c.locked ? 0.5 : 1)
                 }
             }
         }
@@ -208,43 +214,194 @@ struct LocationList: View {
     }
 }
 
+/// A country (or "anywhere") that connects with one tap: the fastest
+/// server there, or the best by the default route's probe.
 struct LocationRow: View {
     @EnvironmentObject var model: AppModel
     let code: String?
     let count: Int
     let locked: Bool
 
-    private var isCurrent: Bool {
-        let sel = model.settings.defaultSelection
-        return sel.mode != .manual && sel.mode != .direct && (sel.country ?? "") == (code ?? "")
-    }
-
     var body: some View {
         Button {
             Task { await model.connect(country: code) }
         } label: {
-            HStack(spacing: 12) {
-                Text(code.map(Countries.flag) ?? "⚡️").font(.title2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(code.map(Countries.name) ?? "Fastest anywhere")
-                    Text(locked ? "Not in your plan" : "\(count) server\(count == 1 ? "" : "s")")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if isCurrent && model.status.connected {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                } else if locked {
-                    Image(systemName: "lock.fill").foregroundStyle(.secondary)
-                } else {
-                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
+            LocationLabel(code: code, count: count, locked: locked, current: model.isCurrent(country: code), chevron: false)
         }
         .buttonStyle(.plain)
         .disabled(locked || model.busy)
         .opacity(locked ? 0.5 : 1)
+    }
+}
+
+struct LocationLabel: View {
+    @EnvironmentObject var model: AppModel
+    let code: String?
+    let count: Int
+    let locked: Bool
+    let current: Bool
+    var chevron = true
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(code.map(Countries.flag) ?? "⚡️").font(.title2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(code.map(Countries.name) ?? "Fastest anywhere")
+                Text(locked ? "Not in your plan" : "\(count) server\(count == 1 ? "" : "s")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if current && model.status.connected {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            } else if locked {
+                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+            } else if chevron {
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            } else {
+                Image(systemName: "bolt.fill").foregroundStyle(.teal)
+            }
+        }
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+    }
+}
+
+/// One country's servers: connect to the fastest, the best by probe, or a
+/// server picked by hand.
+struct CountryServersView: View {
+    @EnvironmentObject var model: AppModel
+    let code: String
+    @State private var showPaid = false
+
+    private var servers: [ServerInfo] {
+        model.servers.filter { $0.country == code && (showPaid || $0.inPlan) }
+            .sorted { a, b in
+                if a.online != b.online { return a.online }
+                if a.inPlan != b.inPlan { return a.inPlan }
+                return a.score < b.score
+            }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Button {
+                    Task { await model.connect(selection: Selection(mode: .fastest, country: code, secureCore: model.settings.defaultSelection.secureCore)) }
+                } label: {
+                    choiceLabel("Fastest in \(Countries.name(code))", "bolt.fill", "Proton's best score, picked each time you connect.",
+                                current: model.settings.defaultSelection.mode == .fastest && model.settings.defaultSelection.country == code)
+                }
+                if let sel = model.probeSelection(country: code) {
+                    Button {
+                        Task { await model.connect(selection: sel) }
+                    } label: {
+                        choiceLabel("Best by probe", "gauge.with.dots.needle.67percent", "Tries \(sel.probe?.samplePercent ?? 50)% of the servers with your probe and keeps the best.",
+                                    current: model.settings.defaultSelection.mode == .probe && model.settings.defaultSelection.country == code)
+                    }
+                } else {
+                    NavigationLink {
+                        ConnectionSettingsView()
+                    } label: {
+                        choiceLabel("Best by probe", "gauge.with.dots.needle.67percent", "Set up a probe in Protocol and server first.", current: false)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(model.busy)
+
+            Section {
+                ForEach(servers) { srv in
+                    Button {
+                        Task { await model.connect(server: srv) }
+                    } label: {
+                        ServerRow(server: srv, current: model.settings.defaultSelection.mode == .manual && model.settings.defaultSelection.server == srv.name)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!srv.inPlan || !srv.online || model.busy)
+                }
+                if servers.isEmpty {
+                    Text("No servers here in your plan.").foregroundStyle(.secondary)
+                }
+            } header: {
+                HStack {
+                    Text("Servers")
+                    Spacer()
+                    Toggle("Show servers outside my plan", isOn: $showPaid).font(.caption)
+                }
+            } footer: {
+                Text("Picking a server keeps the default route on it until you choose something else.")
+            }
+        }
+        .navigationTitle("\(Countries.flag(code)) \(Countries.name(code))")
+    }
+
+    private func choiceLabel(_ title: String, _ symbol: String, _ detail: String, current: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(.teal).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if current { Image(systemName: "checkmark").foregroundStyle(.green) }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+struct ServerRow: View {
+    let server: ServerInfo
+    let current: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(server.name).font(.body.monospacedDigit())
+                    ForEach(ServerFeature.of(server.features), id: \.self) { f in
+                        Text(f).font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.15), in: Capsule())
+                    }
+                }
+                Text([server.city, server.online ? "\(server.load)% load" : "offline"].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if current {
+                Image(systemName: "checkmark").foregroundStyle(.green)
+            } else if !server.inPlan {
+                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+            } else {
+                LoadBar(load: server.load).frame(width: 40, height: 4)
+            }
+        }
+        .opacity(server.inPlan && server.online ? 1 : 0.5)
+        .contentShape(Rectangle())
+    }
+}
+
+struct LoadBar: View {
+    let load: Int
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.2))
+                Capsule().fill(load < 60 ? Color.green : load < 85 ? Color.orange : Color.red)
+                    .frame(width: g.size.width * CGFloat(min(max(load, 0), 100)) / 100)
+            }
+        }
+    }
+}
+
+/// Proton's server feature bits as short labels.
+enum ServerFeature {
+    static func of(_ bits: Int) -> [String] {
+        var out: [String] = []
+        if bits & 1 != 0 { out.append("Secure Core") }
+        if bits & 2 != 0 { out.append("Tor") }
+        if bits & 4 != 0 { out.append("P2P") }
+        if bits & 8 != 0 { out.append("Streaming") }
+        return out
     }
 }
 

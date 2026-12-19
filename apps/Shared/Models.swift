@@ -250,14 +250,25 @@ enum Dates {
 }
 
 enum Countries {
+    /// Proton's country codes are ISO 3166-1 alpha-2 except the United
+    /// Kingdom's "UK" (ISO "GB"); "EL" (Greece in EU usage) is mapped too in
+    /// case it appears. Flags and names need the ISO code.
+    static func iso(_ code: String) -> String {
+        switch code.uppercased() {
+        case "UK": return "GB"
+        case "EL": return "GR"
+        default: return code.uppercased()
+        }
+    }
+
     static func name(_ code: String) -> String {
-        Locale.current.localizedString(forRegionCode: code) ?? code
+        Locale.current.localizedString(forRegionCode: iso(code)) ?? code
     }
 
     static func flag(_ code: String) -> String {
         let base: UInt32 = 127397
         var s = ""
-        for v in code.uppercased().unicodeScalars {
+        for v in iso(code).unicodeScalars {
             if let u = UnicodeScalar(base + v.value) { s.unicodeScalars.append(u) }
         }
         return s
