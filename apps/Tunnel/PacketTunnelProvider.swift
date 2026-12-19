@@ -25,6 +25,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var hostRoutes = Set<String>()
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
+        // The Go engine exits on SIGPIPE when it writes to a closed pipe;
+        // a failed write is enough.
+        signal(SIGPIPE, SIG_IGN)
         Self.current = self
         queue.async {
             do {

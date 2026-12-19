@@ -33,6 +33,16 @@ struct ConnectionSettingsView: View {
                     Text("Block malware, ads and trackers").tag(2)
                 }
             }
+            Section("Proton features") {
+                Toggle("VPN Accelerator", isOn: Binding(get: { draft.vpnAccelerator ?? true }, set: { draft.vpnAccelerator = $0 }))
+                Text("Proton's speed-up for distant servers and busy networks. On by default.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Port forwarding (NAT-PMP)", isOn: Binding(get: { draft.portForwarding ?? false }, set: { draft.portForwarding = $0 }))
+                Text(model.status.plan == "free"
+                     ? "Needs a paid Proton plan; your plan is free, so Proton won't forward a port."
+                     : "Opens a port on the VPN server for this device, shown on the home screen. The default route then uses P2P servers only.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Everything else goes to") {
                 SelectionEditor(selection: $draft.defaultSelection,
                                 directNote: "Only your domain sets use the VPN. Everything else goes straight to your network, and only the sets' names are looked up through the tunnel.")
@@ -196,11 +206,13 @@ struct DomainSetEditor: View {
     let original: DomainSet
     @State private var draft: DomainSet
     @State private var domainsText: String
+    @State private var cidrsText: String
 
     init(original: DomainSet) {
         self.original = original
         _draft = State(initialValue: original)
         _domainsText = State(initialValue: original.domains.joined(separator: "\n"))
+        _cidrsText = State(initialValue: (original.cidrs ?? []).joined(separator: "\n"))
     }
 
     private var isNew: Bool { !(model.settings.domainSets ?? []).contains { $0.id == original.id } }
@@ -210,6 +222,12 @@ struct DomainSetEditor: View {
             Section {
                 TextField("Name", text: $draft.name)
                 Toggle("On", isOn: $draft.enabled)
+            }
+            Section("Address rules, one per line") {
+                TextEditor(text: $cidrsText)
+                    .frame(minHeight: 50)
+                Text("IP addresses or ranges such as 203.0.113.0/24. Traffic to them follows this set whatever name it came from.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Domains, one per line") {
                 TextEditor(text: $domainsText)
@@ -221,7 +239,7 @@ struct DomainSetEditor: View {
             }
             Section {
                 Button("Save") { save() }
-                    .disabled(draft.name.isEmpty || domains.isEmpty)
+                    .disabled(draft.name.isEmpty || (domains.isEmpty && cidrs.isEmpty))
                 if !isNew {
                     Button("Delete", role: .destructive) { delete() }
                 }
@@ -232,12 +250,17 @@ struct DomainSetEditor: View {
         .navigationTitle(isNew ? "New domain set" : draft.name)
     }
 
+    private var cidrs: [String] {
+        cidrsText.split(whereSeparator: { $0.isNewline || $0 == "," || $0 == " " }).map(String.init).filter { !$0.isEmpty }
+    }
+
     private var domains: [String] {
         domainsText.split(whereSeparator: { $0.isNewline || $0 == "," || $0 == " " }).map { String($0).lowercased() }.filter { !$0.isEmpty }
     }
 
     private func save() {
         draft.domains = domains
+        draft.cidrs = cidrs.isEmpty ? nil : cidrs
         var s = model.settings
         var sets = s.domainSets ?? []
         if let i = sets.firstIndex(where: { $0.id == draft.id }) {

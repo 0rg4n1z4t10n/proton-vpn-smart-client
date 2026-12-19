@@ -202,6 +202,27 @@ final class AppModel: ObservableObject {
         return lines
     }
 
+    /// The whole configuration as text.
+    func exportConfig() async -> String? {
+        var out: String?
+        await run {
+            out = try await self.client.call(EngineRequest(cmd: "exportConfig")).config
+        }
+        return out
+    }
+
+    /// Replaces the configuration with text; returns it as saved.
+    func importConfig(_ text: String) async -> String? {
+        var out: String?
+        await run {
+            let r = try await self.client.call(EngineRequest(cmd: "importConfig", config: text))
+            if let s = r.settings { self.settings = s }
+            if let s = r.status { self.status = s }
+            out = r.config
+        }
+        return out
+    }
+
     func loadLogs() async {
         if let r = try? await client.call(EngineRequest(cmd: "logs")) {
             logs = r.logs ?? []

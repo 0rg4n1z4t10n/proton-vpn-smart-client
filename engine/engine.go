@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
+	"reflect"
 	"sync"
 	"time"
 
@@ -51,6 +53,10 @@ type Options struct {
 	// tls-crypt key (tests).
 	OpenVPNCA       *x509.CertPool
 	OpenVPNTLSCrypt *openvpn.StaticKey
+	// ProxyDial opens the local proxies' connections; the default dials
+	// through the system, whose routes lead into the tunnel (tests pass a
+	// user-space stack).
+	ProxyDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// AppVersion is the default x-pm-appversion; "" means the platform's
 	// (PlatformAppVersion). A value saved at sign-in overrides it.
 	AppVersion string
@@ -100,6 +106,7 @@ type running struct {
 	natpmp  chan []byte
 	fwdPort uint16
 	fwdErr  string
+	proxies *proxies
 }
 
 // path is the server a domain set (or the default route, ID "") uses.
@@ -222,7 +229,7 @@ func (e *Engine) SetSettings(ctx context.Context, s Settings) error {
 	if r == nil {
 		return nil
 	}
-	if old.Transport != s.Transport || old.Port != s.Port || old.AllowIPv6 != s.AllowIPv6 || old.featureKey() != s.featureKey() || old.Protocol != s.Protocol || !samePlan(old.Plan(), s.Plan()) {
+	if old.Transport != s.Transport || old.Port != s.Port || old.AllowIPv6 != s.AllowIPv6 || old.featureKey() != s.featureKey() || old.Protocol != s.Protocol || !samePlan(old.Plan(), s.Plan()) || !reflect.DeepEqual(old.Proxies, s.Proxies) {
 		// Every session changes; the host reconnects.
 		return ErrReconnectNeeded
 	}
@@ -548,6 +555,12 @@ func (e *Engine) Connect(ctx context.Context, dev tun.Device, offset int) error 
 	if r.natpmp != nil {
 		r.wg.Add(1)
 		go e.portForwarder(r)
+	}
+	if len(s.Proxies) > 0 {
+		ps := e.startProxies(r, s.Proxies)
+		e.mu.Lock()
+		r.proxies = ps
+		e.mu.Unlock()
 	}
 	if err := e.syncPaths(rctx, r, s); err != nil {
 		e.logf("domain sets: %v", err)

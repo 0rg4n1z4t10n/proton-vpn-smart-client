@@ -23,6 +23,12 @@ for arch in arm64 amd64; do
     -ldflags "-s -w -X main.version=$VERSION" -o "$WORK/smartvpnd-$arch" ./cmd/smartvpnd
 done
 lipo -create "$WORK/smartvpnd-arm64" "$WORK/smartvpnd-amd64" -output "$WORK/smartvpnd"
+for arch in arm64 amd64; do
+  CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath \
+    -ldflags "-s -w -X main.version=$VERSION" -o "$WORK/smartvpn-mcp-$arch" ./cmd/smartvpn-mcp
+done
+lipo -create "$WORK/smartvpn-mcp-arm64" "$WORK/smartvpn-mcp-amd64" -output "$WORK/smartvpn-mcp"
+codesign --force --sign - --identifier dev.smartvpn.mcp "$WORK/smartvpn-mcp"
 codesign --force --sign - --identifier dev.smartvpn.daemon "$WORK/smartvpnd"
 
 echo "generating the Xcode project"
@@ -43,9 +49,10 @@ codesign --force --sign - "$MACAPP"
 
 echo "packaging the macOS PKG"
 PKGROOT="$WORK/pkgroot"
-mkdir -p "$PKGROOT/Applications" "$PKGROOT/Library/PrivilegedHelperTools" "$PKGROOT/Library/LaunchDaemons"
+mkdir -p "$PKGROOT/Applications" "$PKGROOT/Library/PrivilegedHelperTools" "$PKGROOT/Library/LaunchDaemons" "$PKGROOT/usr/local/bin"
 ditto "$MACAPP" "$PKGROOT/Applications/SmartVPN.app"
 cp "$WORK/smartvpnd" "$PKGROOT/Library/PrivilegedHelperTools/smartvpnd"
+cp "$WORK/smartvpn-mcp" "$PKGROOT/usr/local/bin/smartvpn-mcp"
 cp packaging/macos/dev.smartvpn.daemon.plist "$PKGROOT/Library/LaunchDaemons/"
 pkgbuild --analyze --root "$PKGROOT" "$WORK/components.plist"
 # Install to /Applications even if another copy of the app exists elsewhere.

@@ -83,8 +83,29 @@ struct DomainSet: Codable, Equatable, Identifiable {
     var id: String
     var name: String
     var domains: [String]
+    /// Address rules: "203.0.113.0/24", "2001:db8::/32" or one address.
+    var cidrs: [String]?
     var selection: Selection
     var enabled: Bool
+}
+
+/// A local SOCKS5 or HTTP proxy that follows SmartVPN's rules (macOS).
+struct ProxyServer: Codable, Equatable, Identifiable {
+    var id: String
+    var type: String = "socks5"
+    var listen: String?
+    var username: String?
+    var password: String?
+    /// A domain set ID, "default", or nil to follow the rules.
+    var via: String?
+    var enabled: Bool = true
+}
+
+struct ProxyStatus: Codable, Equatable, Identifiable {
+    var id: String
+    var listen: String
+    var connections: Int?
+    var error: String?
 }
 
 struct Settings: Codable, Equatable {
@@ -95,12 +116,16 @@ struct Settings: Codable, Equatable {
     var domainSets: [DomainSet]?
     var allowIPv6: Bool?
     var netShieldLevel: Int?
+    /// Proton's VPN Accelerator; nil means on.
+    var vpnAccelerator: Bool?
+    var portForwarding: Bool?
+    var proxies: [ProxyServer]?
 
     enum CodingKeys: String, CodingKey {
         case proto = "protocol"
         case transport, port
         case defaultSelection = "default"
-        case domainSets, allowIPv6, netShieldLevel
+        case domainSets, allowIPv6, netShieldLevel, vpnAccelerator, portForwarding, proxies
     }
 }
 
@@ -141,6 +166,9 @@ struct EngineStatus: Codable, Equatable {
     var paths: [PathStatus]?
     var appVersion: String?
     var defaultAppVersion: String?
+    var forwardedPort: Int?
+    var portForwardError: String?
+    var proxies: [ProxyStatus]?
 }
 
 struct ServerInfo: Codable, Identifiable, Equatable {
@@ -183,10 +211,13 @@ struct EngineRequest: Encodable {
     var selection: Selection?
     /// Replaces the app identity Proton gets (x-pm-appversion); "" resets it.
     var appVersion: String?
+    /// importConfig: the configuration as text.
+    var config: String?
 }
 
 struct EngineResponse: Decodable {
     var error: String?
+    var config: String?
     var reconnectNeeded: Bool?
     var needs2FA: Bool?
     var humanVerification: HumanVerification?

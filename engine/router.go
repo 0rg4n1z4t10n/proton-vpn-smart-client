@@ -309,6 +309,27 @@ func (r *Router) learn(port uint16, msg []byte) (add, remove []netip.Addr) {
 	return add, remove
 }
 
+// force pins addresses to a set whatever their names (a proxy's Via), for
+// a few minutes, and returns the host routes to change.
+func (r *Router) force(addrs []netip.Addr, set string) (add, remove []netip.Addr) {
+	now := r.now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	need := r.needsRoute(set)
+	for _, a := range addrs {
+		r.pinned[a] = &pin{set: set, expires: now.Add(5 * time.Minute), lastUsed: now}
+		switch {
+		case need && !r.routed[a]:
+			r.routed[a] = true
+			add = append(add, a)
+		case !need && r.routed[a]:
+			delete(r.routed, a)
+			remove = append(remove, a)
+		}
+	}
+	return add, remove
+}
+
 // expire drops pins whose TTL ran out and that have been idle for pinIdle.
 func (r *Router) expire() {
 	now := r.now()

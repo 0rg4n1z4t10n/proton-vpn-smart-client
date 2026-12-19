@@ -16,8 +16,10 @@ type Status struct {
 	AppVersion string `json:"appVersion"`
 	// ForwardedPort is the public port Proton forwards to this device
 	// (port forwarding on), and PortForwardError why there is none.
-	ForwardedPort    int    `json:"forwardedPort,omitempty"`
-	PortForwardError string `json:"portForwardError,omitempty"`
+	ForwardedPort int `json:"forwardedPort,omitempty"`
+	// Proxies are the local proxies running.
+	Proxies          []ProxyStatus `json:"proxies,omitempty"`
+	PortForwardError string        `json:"portForwardError,omitempty"`
 	// DefaultAppVersion is what AppVersion is when no override is saved.
 	DefaultAppVersion string `json:"defaultAppVersion"`
 }
@@ -86,6 +88,9 @@ func (e *Engine) Status() Status {
 	}
 	st.Connected, st.Since = true, r.since
 	st.ForwardedPort, st.PortForwardError = int(r.fwdPort), r.fwdErr
+	if r.proxies != nil {
+		st.Proxies = r.proxies.status()
+	}
 	pinned := r.router.pinnedCount()
 	order := []struct{ id, name string }{{"", "Everything else"}}
 	for _, d := range e.st.Settings.DomainSets {

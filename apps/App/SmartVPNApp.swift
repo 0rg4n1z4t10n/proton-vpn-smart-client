@@ -7,6 +7,12 @@ struct SmartVPNApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     #endif
 
+    init() {
+        // A write to a closed pipe or socket should fail, not end the app:
+        // the Go engine exits on SIGPIPE when stderr is a closed pipe.
+        signal(SIGPIPE, SIG_IGN)
+    }
+
     var body: some Scene {
         #if os(macOS)
         // The window comes first so it opens at launch; the app shows in the

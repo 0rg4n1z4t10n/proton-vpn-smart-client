@@ -81,6 +81,12 @@ struct StatusHero: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
+                if model.status.connected, model.settings.portForwarding == true {
+                    Text(model.status.forwardedPort.map { "Forwarded port \($0)" } ?? (model.status.portForwardError ?? "Asking for a forwarded port…"))
+                        .font(.caption)
+                        .foregroundStyle(model.status.forwardedPort == nil ? Color.orange : Color.secondary)
+                        .textSelection(.enabled)
+                }
             }
 
             if !model.status.connected && model.status.signedIn {
@@ -250,6 +256,12 @@ struct MoreLinks: View {
                 link("Protocol and server", "slider.horizontal.3") { ConnectionSettingsView() }
                 Divider()
                 link("Domain sets", "point.3.connected.trianglepath.dotted") { DomainSetsView() }
+                Divider()
+                #if os(macOS)
+                link("Proxies", "arrow.triangle.branch") { ProxiesView() }
+                Divider()
+                #endif
+                link("Configuration as text", "curlybraces") { ConfigTextView() }
                 Divider()
                 link("Log", "doc.plaintext") { LogView() }
                 Divider()

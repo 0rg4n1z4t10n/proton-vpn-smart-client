@@ -171,6 +171,8 @@ type Settings struct {
 	// a paid plan and a P2P server; with it on, the default route only uses
 	// P2P servers.
 	PortForwarding bool `json:"portForwarding,omitempty"`
+	// Proxies are local SOCKS5 and HTTP proxies that follow these rules.
+	Proxies []Proxy `json:"proxies,omitempty"`
 }
 
 // accelerator reports whether VPN Accelerator is on.
@@ -212,6 +214,16 @@ func (s Settings) Validate() error {
 	}
 	if err := s.Default.Validate(); err != nil {
 		return fmt.Errorf("default: %w", err)
+	}
+	pseen := map[string]bool{}
+	for _, p := range s.Proxies {
+		if p.ID == "" || pseen[p.ID] {
+			return fmt.Errorf("proxy: missing or duplicate id %q", p.ID)
+		}
+		pseen[p.ID] = true
+		if err := p.Validate(s.DomainSets); err != nil {
+			return err
+		}
 	}
 	seen := map[string]bool{}
 	for _, d := range s.DomainSets {
