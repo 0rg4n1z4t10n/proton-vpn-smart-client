@@ -34,6 +34,8 @@ type Request struct {
 	Selection *Selection `json:"selection,omitempty"`
 	// importConfig: the configuration as exportConfig writes it.
 	Config string `json:"config,omitempty"`
+	// ping: logical server names.
+	Names []string `json:"names,omitempty"`
 }
 
 // Response is the reply. Error is empty on success.
@@ -46,7 +48,9 @@ type Response struct {
 	Settings          *Settings          `json:"settings,omitempty"`
 	Servers           []ServerInfo       `json:"servers,omitempty"`
 	Probe             []ProbeLine        `json:"probe,omitempty"`
-	Logs              []string           `json:"logs,omitempty"`
+	// Pings maps server names to round-trip times in milliseconds (ping).
+	Pings map[string]float64 `json:"pings,omitempty"`
+	Logs  []string           `json:"logs,omitempty"`
 	// Config is the whole configuration as text (exportConfig, importConfig).
 	Config string `json:"config,omitempty"`
 }
@@ -199,6 +203,15 @@ func (e *Engine) Handle(ctx context.Context, r Request) Response {
 			return fail(err)
 		}
 		resp.Probe = probeLines(res)
+	case "ping":
+		if s := e.api.Session(); s == nil || s.Anonymous || s.Needs2FA {
+			return fail(ErrSignedOut)
+		}
+		pings, err := e.Ping(ctx, r.Names)
+		if err != nil {
+			return fail(err)
+		}
+		resp.Pings = pings
 	default:
 		return fail(errors.New("unknown command " + r.Cmd))
 	}

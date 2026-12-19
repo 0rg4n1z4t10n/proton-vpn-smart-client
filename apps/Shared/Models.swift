@@ -213,6 +213,8 @@ struct EngineRequest: Encodable {
     var appVersion: String?
     /// importConfig: the configuration as text.
     var config: String?
+    /// ping: logical server names.
+    var names: [String]?
 }
 
 struct EngineResponse: Decodable {
@@ -225,6 +227,7 @@ struct EngineResponse: Decodable {
     var settings: Settings?
     var servers: [ServerInfo]?
     var probe: [ProbeLine]?
+    var pings: [String: Double]?
     var logs: [String]?
     var daemon: DaemonInfo?
 }

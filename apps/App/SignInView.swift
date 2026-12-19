@@ -39,12 +39,8 @@ struct SignInView: View {
                 }
                 Section {
                     DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
-                        TextField("App identity sent to Proton", text: $appVersion, prompt: Text(model.status.defaultAppVersion ?? "Other"))
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            #endif
-                        Text("Proton checks which app is signing in. SmartVPN sends the identity of Proton's own app for this device. Leave this empty to keep it, or type another one if Proton says the version is too old. It is kept for later requests.")
+                        AppIdentityPicker(value: $appVersion, defaultValue: model.status.defaultAppVersion)
+                        Text("Proton checks which app is signing in. SmartVPN sends the identity of Proton's own app for this device. Pick another Proton app, or Custom to type one, if Proton refuses the sign-in or says the version is too old. The choice is kept for later requests.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

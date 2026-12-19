@@ -9,6 +9,7 @@ import SwiftUI
 struct TVHomeView: View {
     @EnvironmentObject var model: AppModel
     @State private var search = ""
+    @State private var expanded: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: 60) {
@@ -32,7 +33,12 @@ struct TVHomeView: View {
                         TVLocationRow(code: nil, count: model.servers.filter { $0.inPlan && $0.online }.count, locked: false)
                     }
                     ForEach(filtered, id: \.code) { c in
-                        TVLocationRow(code: c.code, count: c.count, locked: c.locked)
+                        TVCountryRow(code: c.code, count: c.count, locked: c.locked, expanded: expanded == c.code) {
+                            expanded = expanded == c.code ? nil : c.code
+                        }
+                        if expanded == c.code {
+                            TVCountryServers(code: c.code)
+                        }
                     }
                     Button {
                         Task { await model.loadServers(refresh: true) }
@@ -280,4 +286,136 @@ enum TVHeroState {
 
 func tvBytes(_ v: UInt64) -> String {
     ByteCountFormatter.string(fromByteCount: Int64(v), countStyle: .binary)
+}
+
+
+/// A country that opens in place to show its choices and servers.
+struct TVCountryRow: View {
+    @EnvironmentObject var model: AppModel
+    let code: String
+    let count: Int
+    let locked: Bool
+    let expanded: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 20) {
+                Text(Countries.flag(code)).font(.title2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Countries.name(code))
+                    Text(locked ? "Not in your plan" : "\(count) server\(count == 1 ? "" : "s")")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if model.isCurrent(country: code) && model.status.connected {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                if locked {
+                    Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                }
+                Image(systemName: expanded ? "chevron.down" : "chevron.right").foregroundStyle(.secondary)
+            }
+        }
+        .opacity(locked ? 0.5 : 1)
+    }
+}
+
+/// The rows under an opened country: fastest, best by probe, then each
+/// server with load, ping, the last probe and live speed.
+struct TVCountryServers: View {
+    @EnvironmentObject var model: AppModel
+    let code: String
+    @State private var showPaid = false
+    @State private var showAll = false
+    @State private var pinging = false
+
+    private var servers: [ServerInfo] {
+        model.servers.filter { $0.country == code && (showPaid || $0.inPlan) }
+            .sorted { a, b in
+                if a.online != b.online { return a.online }
+                if a.inPlan != b.inPlan { return a.inPlan }
+                return a.score < b.score
+            }
+    }
+
+    var body: some View {
+        let sel = model.settings.defaultSelection
+        let all = servers
+        let shown = showAll ? all : Array(all.prefix(20))
+        Group {
+            Button {
+                Task { await model.connect(selection: Selection(mode: .fastest, country: code, secureCore: sel.secureCore)) }
+            } label: {
+                TVChoiceLabel(title: "Fastest in \(Countries.name(code))", symbol: "bolt.fill",
+                              current: sel.mode == .fastest && sel.country == code)
+            }
+            .disabled(model.busy)
+            if let p = model.probeSelection(country: code) {
+                Button {
+                    Task { await model.connect(selection: p) }
+                } label: {
+                    TVChoiceLabel(title: "Best by probe (\(p.probe?.samplePercent ?? 50)% of servers)", symbol: "gauge.with.dots.needle.67percent",
+                                  current: sel.mode == .probe && sel.country == code)
+                }
+                .disabled(model.busy)
+            }
+            Toggle("Show servers outside my plan", isOn: $showPaid)
+                .padding(.leading, 40)
+            ForEach(shown) { srv in
+                Button {
+                    Task { await model.connect(server: srv) }
+                } label: {
+                    HStack(spacing: 20) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 10) {
+                                Text(srv.name)
+                                ForEach(ServerFeature.of(srv.features), id: \.self) { f in
+                                    Text(f).font(.caption2).padding(.horizontal, 8).padding(.vertical, 2)
+                                        .background(Color.secondary.opacity(0.2), in: Capsule())
+                                }
+                            }
+                            Text(ServerStats.line(server: srv, ping: model.pings[srv.name], probe: model.lastProbe[srv.name],
+                                                  rate: model.rates[srv.name], pinged: !pinging))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if sel.mode == .manual && sel.server == srv.name {
+                            Image(systemName: "checkmark").foregroundStyle(.green)
+                        } else if !srv.inPlan {
+                            Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.leading, 40)
+                }
+                .disabled(!srv.inPlan || !srv.online || model.busy)
+                .opacity(srv.inPlan && srv.online ? 1 : 0.5)
+            }
+            if all.count > shown.count {
+                Button("Show all \(all.count) servers") { showAll = true }
+                    .padding(.leading, 40)
+            }
+        }
+        .task(id: code) {
+            pinging = true
+            await model.ping(country: code)
+            pinging = false
+        }
+    }
+}
+
+struct TVChoiceLabel: View {
+    let title: String
+    let symbol: String
+    let current: Bool
+
+    var body: some View {
+        HStack(spacing: 20) {
+            Image(systemName: symbol).frame(width: 40)
+            Text(title)
+            Spacer()
+            if current { Image(systemName: "checkmark").foregroundStyle(.green) }
+        }
+        .padding(.leading, 40)
+    }
 }

@@ -14,6 +14,13 @@ final class AppModel: ObservableObject {
     @Published var needs2FA = false
     @Published var humanVerification: HumanVerification?
     @Published var logs: [String] = []
+    /// Round-trip times in milliseconds by server name, measured when a
+    /// country is opened.
+    @Published var pings: [String: Double] = [:]
+    /// Live transfer rates in bytes per second by server name, for the
+    /// servers carrying traffic now.
+    @Published var rates: [String: TransferRate] = [:]
+    private var lastCounters: [String: (rx: UInt64, tx: UInt64, at: Date)] = [:]
 
     private var pollTask: Task<Void, Never>?
 
@@ -133,11 +140,52 @@ final class AppModel: ObservableObject {
     func refreshStatus() async {
         do {
             let r = try await client.send(EngineRequest(cmd: "status"))
-            if let s = r.status { status = s }
+            if let s = r.status { status = s; updateRates(s) }
             daemon = r.daemon
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Pings a country's servers (the ones that can be used first) and
+    /// merges the results into `pings`. Sends no key and opens no session.
+    func ping(country: String) async {
+        let names = servers.filter { $0.country == country }
+            .sorted { ($0.inPlan && $0.online ? 0 : 1, $0.score) < ($1.inPlan && $1.online ? 0 : 1, $1.score) }
+            .map(\.name)
+        guard !names.isEmpty else { return }
+        if let r = try? await client.call(EngineRequest(cmd: "ping", names: names)), let p = r.pings {
+            pings.merge(p) { _, new in new }
+        }
+    }
+
+    /// The latest probe result for each server, from every route's last probe.
+    var lastProbe: [String: ProbeLine] {
+        var out: [String: ProbeLine] = [:]
+        for p in status.paths ?? [] {
+            for l in p.probe ?? [] where out[l.server] == nil { out[l.server] = l }
+        }
+        return out
+    }
+
+    private func updateRates(_ s: EngineStatus) {
+        let now = Date()
+        var next: [String: (rx: UInt64, tx: UInt64, at: Date)] = [:]
+        var out: [String: TransferRate] = [:]
+        for p in s.paths ?? [] {
+            guard let server = p.server, let rx = p.rxBytes, let tx = p.txBytes else { continue }
+            let key = server
+            if let old = lastCounters[key], rx >= old.rx, tx >= old.tx {
+                let dt = now.timeIntervalSince(old.at)
+                if dt > 0.5 {
+                    let prev = out[key] ?? TransferRate(down: 0, up: 0)
+                    out[key] = TransferRate(down: prev.down + Double(rx - old.rx) / dt, up: prev.up + Double(tx - old.tx) / dt)
+                }
+            }
+            next[key] = (rx, tx, now)
+        }
+        lastCounters = next
+        rates = out
     }
 
     func loadServers(refresh: Bool) async {
@@ -252,4 +300,10 @@ final class AppModel: ObservableObject {
             logs = r.logs ?? []
         }
     }
+}
+
+/// Bytes per second each way.
+struct TransferRate: Equatable {
+    var down: Double
+    var up: Double
 }

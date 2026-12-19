@@ -54,8 +54,11 @@ Extension capability you set up for iOS (see `signing.md`) cover tvOS too:
   its captcha during sign-in the app can't show it. Signing in to Proton on
   another device on the same network and trying again later usually helps.
 - **App identity.** Like on macOS and iOS, the sign-in screen's Advanced
-  section sets the app identity sent to Proton. Left blank, the Apple TV
-  sends the iOS app's identity, because the engine is built for iOS.
+  section has a menu of Proton app identities plus Custom (see
+  [app-identity.md](app-identity.md)). By default the Apple TV sends the
+  iOS app's identity, because the engine is built for iOS.
+- **Servers.** Selecting a country opens it in place: fastest, best by
+  probe, then each server with load, ping, the last probe and live speed.
 - **Configuration as text.** Shown read-only; a new configuration can be
   pasted into one field (from an iPhone's keyboard). There's no file import
   or export, since tvOS has no files.
