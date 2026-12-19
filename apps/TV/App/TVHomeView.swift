@@ -26,10 +26,14 @@ struct TVHomeView: View {
                 Section("Locations") {
                     TextField("Search countries", text: $search)
                         .autocorrectionDisabled()
-                    if model.servers.isEmpty {
-                        Text("Loading servers…").foregroundStyle(.secondary).focusable()
-                    }
-                    if search.isEmpty {
+                    Toggle("Show Unavailable in Your Plan", isOn: $model.showUnavailable)
+                    if !model.serversLoaded {
+                        HStack(spacing: 20) {
+                            ProgressView()
+                            Text("Loading countries…").foregroundStyle(.secondary)
+                        }
+                        .focusable()
+                    } else if search.isEmpty {
                         TVLocationRow(code: nil, count: model.servers.filter { $0.inPlan && $0.online }.count, locked: false)
                     }
                     ForEach(filtered, id: \.code) { c in
@@ -60,7 +64,7 @@ struct TVHomeView: View {
 
     private var filtered: [(code: String, count: Int, locked: Bool)] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        return model.locations.filter { q.isEmpty || Countries.name($0.code).lowercased().contains(q) || $0.code.lowercased() == q }
+        return model.visibleLocations.filter { q.isEmpty || Countries.name($0.code).lowercased().contains(q) || $0.code.lowercased() == q }
     }
 }
 
@@ -174,7 +178,7 @@ struct TVLocationRow: View {
                 Text(code.map(Countries.flag) ?? "⚡️").font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(code.map(Countries.name) ?? "Fastest anywhere")
-                    Text(locked ? "Not in your plan" : "\(count) server\(count == 1 ? "" : "s")")
+                    Text(locked ? "Unavailable in Your Plan" : "\(count) server\(count == 1 ? "" : "s")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -304,7 +308,7 @@ struct TVCountryRow: View {
                 Text(Countries.flag(code)).font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Countries.name(code))
-                    Text(locked ? "Not in your plan" : "\(count) server\(count == 1 ? "" : "s")")
+                    Text(locked ? "Unavailable in Your Plan" : "\(count) server\(count == 1 ? "" : "s")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -326,18 +330,10 @@ struct TVCountryRow: View {
 struct TVCountryServers: View {
     @EnvironmentObject var model: AppModel
     let code: String
-    @State private var showPaid = false
     @State private var showAll = false
     @State private var pinging = false
 
-    private var servers: [ServerInfo] {
-        model.servers.filter { $0.country == code && (showPaid || $0.inPlan) }
-            .sorted { a, b in
-                if a.online != b.online { return a.online }
-                if a.inPlan != b.inPlan { return a.inPlan }
-                return a.score < b.score
-            }
-    }
+    private var servers: [ServerInfo] { model.servers(in: code) }
 
     var body: some View {
         let sel = model.settings.defaultSelection
@@ -360,8 +356,6 @@ struct TVCountryServers: View {
                 }
                 .disabled(model.busy)
             }
-            Toggle("Show servers outside my plan", isOn: $showPaid)
-                .padding(.leading, 40)
             Text("Press and hold a server to test its speed.")
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.leading, 40)
@@ -378,17 +372,16 @@ struct TVCountryServers: View {
                                         .background(Color.secondary.opacity(0.2), in: Capsule())
                                 }
                             }
-                            Text(ServerStats.line(server: srv, ping: model.pings[srv.name], probe: model.lastProbe[srv.name],
-                                                  rate: model.rates[srv.name], pinged: !pinging,
-                                                  speed: model.speeds[srv.name], testing: model.speedTesting == srv.name))
-                                .font(.caption).foregroundStyle(.secondary)
+                            if let city = srv.city, !city.isEmpty {
+                                Text(city).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
-                        if sel.mode == .manual && sel.server == srv.name {
-                            Image(systemName: "checkmark").foregroundStyle(.green)
-                        } else if !srv.inPlan {
-                            Image(systemName: "lock.fill").foregroundStyle(.secondary)
-                        }
+                        ServerTrailing(server: srv, current: sel.mode == .manual && sel.server == srv.name,
+                                       ping: model.pings[srv.name], pinging: pinging,
+                                       extras: ServerStats.extras(probe: model.lastProbe[srv.name], rate: model.rates[srv.name],
+                                                                  speed: model.speeds[srv.name], testing: model.speedTesting == srv.name),
+                                       meterWidth: 80)
                     }
                     .padding(.leading, 40)
                 }

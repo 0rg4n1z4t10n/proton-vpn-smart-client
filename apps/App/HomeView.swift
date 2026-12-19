@@ -193,11 +193,22 @@ struct LocationList: View {
                 TextField("Search countries", text: $search)
                     .textFieldStyle(.roundedBorder)
                     .padding(.bottom, 8)
-                if model.servers.isEmpty {
-                    Text("Loading servers…").foregroundStyle(.secondary).padding(.vertical, 8)
+                Toggle("Show Unavailable in Your Plan", isOn: $model.showUnavailable)
+                    .font(.callout)
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #endif
+                    .padding(.bottom, 8)
+                if !model.serversLoaded {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading countries…").foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                } else {
+                    LocationRow(code: nil, count: model.servers.filter { $0.inPlan && $0.online }.count, locked: false)
                 }
-                LocationRow(code: nil, count: model.servers.filter { $0.inPlan && $0.online }.count, locked: false)
-                ForEach(filtered, id: \.code) { c in
+                ForEach(model.serversLoaded ? filtered : [], id: \.code) { c in
                     Divider()
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
@@ -222,7 +233,7 @@ struct LocationList: View {
 
     private var filtered: [(code: String, count: Int, locked: Bool)] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        return model.locations.filter { q.isEmpty || Countries.name($0.code).lowercased().contains(q) || $0.code.lowercased() == q }
+        return model.visibleLocations.filter { q.isEmpty || Countries.name($0.code).lowercased().contains(q) || $0.code.lowercased() == q }
     }
 }
 
@@ -261,7 +272,7 @@ struct LocationLabel: View {
             Text(code.map(Countries.flag) ?? "⚡️").font(.title2)
             VStack(alignment: .leading, spacing: 2) {
                 Text(code.map(Countries.name) ?? "Fastest anywhere")
-                Text(locked ? "Not in your plan" : "\(count) server\(count == 1 ? "" : "s")")
+                Text(locked ? "Unavailable in Your Plan" : "\(count) server\(count == 1 ? "" : "s")")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -290,20 +301,12 @@ struct LocationLabel: View {
 struct CountryServers: View {
     @EnvironmentObject var model: AppModel
     let code: String
-    @State private var showPaid = false
     @State private var showAll = false
     @State private var pinging = false
 
     private static let firstPage = 25
 
-    private var servers: [ServerInfo] {
-        model.servers.filter { $0.country == code && (showPaid || $0.inPlan) }
-            .sorted { a, b in
-                if a.online != b.online { return a.online }
-                if a.inPlan != b.inPlan { return a.inPlan }
-                return a.score < b.score
-            }
-    }
+    private var servers: [ServerInfo] { model.servers(in: code) }
 
     var body: some View {
         let sel = model.settings.defaultSelection
@@ -343,11 +346,6 @@ struct CountryServers: View {
                 Text("Servers").font(.subheadline.weight(.semibold))
                 if pinging { ProgressView().controlSize(.small) }
                 Spacer()
-                Toggle("Outside my plan", isOn: $showPaid)
-                    .font(.caption)
-                    #if os(macOS)
-                    .toggleStyle(.checkbox)
-                    #endif
             }
             .padding(.top, 10)
             .padding(.bottom, 4)
@@ -380,7 +378,7 @@ struct CountryServers: View {
                 }
             }
             if all.isEmpty {
-                Text("No servers here in your plan.").font(.caption).foregroundStyle(.secondary).padding(.vertical, 6)
+                Text("No Servers Available in Your Plan").font(.caption).foregroundStyle(.secondary).padding(.vertical, 6)
             } else if all.count > shown.count {
                 Button("Show all \(all.count) servers") { showAll = true }
                     .buttonStyle(.borderless)
@@ -421,8 +419,8 @@ struct ChoiceLabel: View {
     }
 }
 
-/// One server: name and features, then city, load, ping, the last probe and
-/// live speed. A dash stands for a value that isn't known.
+/// One server: name, features and city on the left; extra stats, ping and
+/// load on the right.
 struct ServerRow: View {
     let server: ServerInfo
     let current: Bool
@@ -443,35 +441,17 @@ struct ServerRow: View {
                             .background(Color.secondary.opacity(0.15), in: Capsule())
                     }
                 }
-                Text(ServerStats.line(server: server, ping: ping, probe: probe, rate: rate, pinged: pinged,
-                                      speed: speed, testing: testing))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if let city = server.city, !city.isEmpty {
+                    Text(city).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
-            if current {
-                Image(systemName: "checkmark").foregroundStyle(.green)
-            } else if !server.inPlan {
-                Image(systemName: "lock.fill").foregroundStyle(.secondary)
-            } else {
-                LoadBar(load: server.load).frame(width: 40, height: 4)
-            }
+            ServerTrailing(server: server, current: current, ping: ping, pinging: !pinged,
+                           extras: ServerStats.extras(probe: probe, rate: rate, speed: speed, testing: testing))
         }
         .padding(.vertical, 6)
         .opacity(server.inPlan && server.online ? 1 : 0.5)
         .contentShape(Rectangle())
-    }
-}
-
-struct LoadBar: View {
-    let load: Int
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.2))
-                Capsule().fill(load < 60 ? Color.green : load < 85 ? Color.orange : Color.red)
-                    .frame(width: g.size.width * CGFloat(min(max(load, 0), 100)) / 100)
-            }
-        }
     }
 }
 

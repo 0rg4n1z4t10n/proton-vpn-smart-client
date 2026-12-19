@@ -23,6 +23,13 @@ final class AppModel: ObservableObject {
     /// Speed test results by server name, and the server being tested now.
     @Published var speeds: [String: SpeedResult] = [:]
     @Published var speedTesting: String?
+    /// The server list has loaded at least once.
+    @Published var serversLoaded = false
+    /// One switch for every list: show countries and servers that the
+    /// plan doesn't include.
+    @Published var showUnavailable = UserDefaults.standard.bool(forKey: "showUnavailable") {
+        didSet { UserDefaults.standard.set(showUnavailable, forKey: "showUnavailable") }
+    }
     private var lastCounters: [String: (rx: UInt64, tx: UInt64, at: Date)] = [:]
 
     private var pollTask: Task<Void, Never>?
@@ -52,6 +59,22 @@ final class AppModel: ObservableObject {
             .sorted { a, b in
                 if a.locked != b.locked { return !a.locked }
                 return Countries.name(a.code) < Countries.name(b.code)
+            }
+    }
+
+    /// The countries the lists show: unavailable ones only when the switch
+    /// says so.
+    var visibleLocations: [(code: String, count: Int, locked: Bool)] {
+        showUnavailable ? locations : locations.filter { !$0.locked }
+    }
+
+    /// A country's servers for the lists, usable ones first.
+    func servers(in country: String) -> [ServerInfo] {
+        servers.filter { $0.country == country && (showUnavailable || $0.inPlan) }
+            .sorted { a, b in
+                if a.online != b.online { return a.online }
+                if a.inPlan != b.inPlan { return a.inPlan }
+                return a.score < b.score
             }
     }
 
@@ -209,6 +232,7 @@ final class AppModel: ObservableObject {
         do {
             let r = try await client.call(EngineRequest(cmd: "servers", refresh: refresh))
             servers = r.servers ?? []
+            serversLoaded = true
         } catch {
             errorMessage = error.localizedDescription
         }

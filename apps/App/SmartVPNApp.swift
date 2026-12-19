@@ -73,6 +73,13 @@ struct MenuContent: View {
                 Text("Connect to").font(.caption).foregroundStyle(.secondary)
                 ScrollView {
                     VStack(spacing: 0) {
+                        if !model.serversLoaded {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Loading countries…").foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 8)
+                        }
                         ForEach(model.locations.filter { !$0.locked }, id: \.code) { c in
                             LocationRow(code: c.code, count: c.count, locked: false)
                         }
