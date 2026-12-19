@@ -85,34 +85,32 @@ enum SpeedState: Equatable {
     case idle, queued, running
 }
 
-/// A load bar on the first line with its percentage under it, in the same
-/// size and color as a server's city.
+/// A load bar on the server name's line. The percentage isn't shown; it
+/// is the bar's accessibility value and tooltip.
 struct LoadMeter: View {
     let load: Int
     var width: CGFloat = 44
 
     var body: some View {
-        VStack(spacing: 3) {
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.secondary.opacity(0.2))
-                    Capsule().fill(load < 60 ? Color.green : load < 85 ? Color.orange : Color.red)
-                        .frame(width: g.size.width * CGFloat(min(max(load, 0), 100)) / 100)
-                }
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.2))
+                Capsule().fill(load < 60 ? Color.green : load < 85 ? Color.orange : Color.red)
+                    .frame(width: g.size.width * CGFloat(min(max(load, 0), 100)) / 100)
             }
-            .frame(width: width, height: 4)
-            .frame(height: ServerTrailing.lineHeight)
-            Text("\(load)%")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
         }
-        .frame(width: width)
+        .frame(width: width, height: 4)
+        .frame(height: ServerTrailing.lineHeight)
+        #if os(macOS)
+        .help("\(load)% load")
+        #endif
+        .accessibilityLabel("Load")
+        .accessibilityValue("\(load) percent")
     }
 }
 
-/// The right side of a server row. Pills and the load bar share the first
-/// line (the server's name); the load percentage sits under its bar, on
-/// the city's line.
+/// The right side of a server row: pills and the load bar, on the line of
+/// the server's name.
 struct ServerTrailing: View {
     static let lineHeight: CGFloat = 20
 

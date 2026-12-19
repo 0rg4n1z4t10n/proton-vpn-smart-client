@@ -650,7 +650,7 @@ struct ChoiceLabel: View {
 }
 
 /// One server: name, features and city on the left; stats, ping and load
-/// on the right, the load's percentage under its bar on the city's line.
+/// bar on the right, on the line of the name.
 struct ServerRow: View {
     let server: ServerInfo
     let current: Bool

@@ -38,6 +38,8 @@ type Request struct {
 	Names []string `json:"names,omitempty"`
 	// speedtest: one logical server name.
 	Server string `json:"server,omitempty"`
+	// logs: only lines numbered from this on (see LogRing.Since).
+	Since *uint64 `json:"since,omitempty"`
 }
 
 // Response is the reply. Error is empty on success.
@@ -55,6 +57,8 @@ type Response struct {
 	// Speed is a speed test's result (speedtest).
 	Speed *SpeedResult `json:"speed,omitempty"`
 	Logs  []string     `json:"logs,omitempty"`
+	// LogNext is the number the next log line will get (logs).
+	LogNext *uint64 `json:"logNext,omitempty"`
 	// Config is the whole configuration as text (exportConfig, importConfig).
 	Config string `json:"config,omitempty"`
 }
@@ -107,7 +111,12 @@ func (e *Engine) Handle(ctx context.Context, r Request) Response {
 	case "status":
 	case "logs":
 		if e.opts.Logs != nil {
-			resp.Logs = e.opts.Logs.Lines()
+			var from uint64
+			if r.Since != nil {
+				from = *r.Since
+			}
+			lines, next := e.opts.Logs.Since(from)
+			resp.Logs, resp.LogNext = lines, &next
 		}
 	case "reload":
 		if err := e.Reload(); err != nil {

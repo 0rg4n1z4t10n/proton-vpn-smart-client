@@ -13,7 +13,10 @@ final class AppModel: ObservableObject {
     @Published var busy = false
     @Published var needs2FA = false
     @Published var humanVerification: HumanVerification?
-    @Published var logs: [String] = []
+    /// The log lines shown, oldest first, at most `logLimit`.
+    @Published var logs: [LogLine] = []
+    private var logNext: UInt64?
+    static let logLimit = 2000
     /// Round-trip times in milliseconds by server name, measured when a
     /// country is opened.
     @Published var pings: [String: Double] = [:]
@@ -440,10 +443,29 @@ final class AppModel: ObservableObject {
         return out
     }
 
+    /// Fetches only the log lines added since the last call and appends
+    /// them, keeping the newest `logLimit`. (It used to fetch all 2,000
+    /// lines every time and show them as one block of text, which got
+    /// slow to lay out once the log was full.)
     func loadLogs() async {
-        if let r = try? await client.call(EngineRequest(cmd: "logs")) {
-            logs = r.logs ?? []
+        guard let r = try? await client.call(EngineRequest(cmd: "logs", since: logNext)) else { return }
+        let lines = r.logs ?? []
+        guard let next = r.logNext else {
+            // An older engine without numbered lines: replace everything.
+            logs = lines.enumerated().map { LogLine(id: UInt64($0.offset), text: $0.element) }
+            return
         }
+        if let prev = logNext, next < prev {
+            logs = [] // the engine restarted and numbers began again
+        }
+        let first = next - UInt64(lines.count)
+        if !lines.isEmpty {
+            var all = logs
+            all.append(contentsOf: lines.enumerated().map { LogLine(id: first + UInt64($0.offset), text: $0.element) })
+            if all.count > Self.logLimit { all.removeFirst(all.count - Self.logLimit) }
+            logs = all
+        }
+        logNext = next
     }
 }
 
@@ -462,4 +484,11 @@ struct LocationInfo: Identifiable, Equatable {
     var id: String { code }
     var locked: Bool { available == 0 }
     var countText: String { "\(available)/\(total) servers" }
+}
+
+/// One log line; its number is its place among all lines the engine has
+/// logged.
+struct LogLine: Identifiable, Equatable {
+    let id: UInt64
+    let text: String
 }

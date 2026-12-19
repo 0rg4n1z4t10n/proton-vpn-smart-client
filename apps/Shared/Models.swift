@@ -226,6 +226,8 @@ struct EngineRequest: Encodable {
     var names: [String]?
     /// speedtest: one logical server name.
     var server: String?
+    /// logs: only lines numbered from this on.
+    var since: UInt64?
 }
 
 struct EngineResponse: Decodable {
@@ -241,6 +243,8 @@ struct EngineResponse: Decodable {
     var pings: [String: Double]?
     var speed: SpeedResult?
     var logs: [String]?
+    /// The number the next log line will get (logs).
+    var logNext: UInt64?
     var daemon: DaemonInfo?
 }
 

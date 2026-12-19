@@ -109,15 +109,19 @@ struct TVLogView: View {
 
     var body: some View {
         List {
-            Button("Refresh") { Task { await model.loadLogs() } }
-            ForEach(Array(model.logs.enumerated()), id: \.offset) { _, line in
-                Text(line)
+            ForEach(model.logs.reversed()) { line in
+                Text(line.text)
                     .font(.system(.caption, design: .monospaced))
                     .focusable()
             }
         }
-        .navigationTitle("Log")
-        .task { await model.loadLogs() }
+        .navigationTitle("Log (Newest First)")
+        .task {
+            while !Task.isCancelled {
+                await model.loadLogs()
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
     }
 }
 

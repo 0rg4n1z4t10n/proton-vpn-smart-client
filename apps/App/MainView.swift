@@ -192,19 +192,45 @@ struct PathRow: View {
 
 struct LogView: View {
     @EnvironmentObject var model: AppModel
+    @State private var follow = true
 
     var body: some View {
-        ScrollView {
-            Text(model.logs.joined(separator: "\n"))
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        ScrollViewReader { proxy in
+            ScrollView {
+                // One lazily built row per line: only the rows on screen are
+                // laid out, and new lines are appended rather than the whole
+                // log being rebuilt.
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    ForEach(model.logs) { line in
+                        Text(line.text)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(line.id)
+                    }
+                }
                 .padding()
+            }
+            .onChange(of: model.logs.last?.id) { last in
+                if follow, let last { proxy.scrollTo(last, anchor: .bottom) }
+            }
+            .onAppear {
+                if let last = model.logs.last?.id { proxy.scrollTo(last, anchor: .bottom) }
+            }
         }
         .navigationTitle("Log")
         .toolbar {
-            Button("Refresh") { Task { await model.loadLogs() } }
+            Toggle(isOn: $follow) { Label("Follow New Lines", systemImage: "arrow.down.to.line") }
+            ShareLink(item: model.logs.map(\.text).joined(separator: "\n")) {
+                Label("Share Log", systemImage: "square.and.arrow.up")
+            }
         }
-        .task { await model.loadLogs() }
+        .task {
+            // New lines show up within a second while the log is open.
+            while !Task.isCancelled {
+                await model.loadLogs()
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
     }
 }
