@@ -206,13 +206,13 @@ struct TVSignInView: View {
                     Text("Your password goes straight to Proton's sign-in check and is never saved.")
                 }
                 Section {
-                    TextField("App identity sent to Proton", text: $appVersion, prompt: Text("Other"))
+                    TextField("App identity sent to Proton", text: $appVersion, prompt: Text(model.status.defaultAppVersion ?? "Other"))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } header: {
                     Text("Advanced")
                 } footer: {
-                    Text("Proton checks which app is signing in. Leave this empty to send \"Other\". It is kept for later requests.")
+                    Text("Proton checks which app is signing in. SmartVPN sends the identity of Proton's own app for this device. Leave this empty to keep it, or type another one if Proton says the version is too old. It is kept for later requests.")
                 }
             }
             if model.humanVerification != nil {
@@ -233,7 +233,7 @@ struct TVSignInView: View {
             if signedIn { password = "" }
         }
         .onAppear {
-            if let v = model.status.appVersion, v != "Other" { appVersion = v }
+            if let v = model.status.appVersion, v != model.status.defaultAppVersion { appVersion = v }
         }
     }
 }
