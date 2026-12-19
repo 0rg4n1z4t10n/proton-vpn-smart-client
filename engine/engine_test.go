@@ -80,7 +80,7 @@ func TestEngineRoutesDomainSets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sys.Close()
+	defer drainClose(sys)
 	if err := e.Connect(ctx, sys, 0); err != nil {
 		t.Fatal(err)
 	}

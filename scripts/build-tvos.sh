@@ -100,17 +100,19 @@ print(next(x["udid"] for k, v in sorted(d.items(), reverse=True) if "tvOS" in k 
   xcrun simctl boot "$udid" || true
   xcrun simctl bootstatus "$udid" -b
   xcrun simctl install "$udid" "$SIMAPP"
-  # No --console or --stdout/--stderr: simctl relays those through a pipe
-  # and stops reading when it returns, so the app's first log line hit a
-  # closed pipe and SIGPIPE killed it ("Child process terminated with
-  # signal 13", the intermittent smoke failure). The app's output is read
-  # from the simulator's log afterwards instead.
+  # The app's output is read from the simulator's log afterwards, not
+  # relayed through simctl.
   xcrun simctl launch "$udid" dev.smartvpn.app
   sleep 20
   xcrun simctl io "$udid" screenshot "$SHOTS/launch.png"
   xcrun simctl spawn "$udid" log show --last 2m --style compact --predicate 'process == "SmartVPN"' > "$SHOTS/app.log" 2>&1 || true
   echo "app log:"; tail -n 40 "$SHOTS/app.log" || true
-  if ! xcrun simctl spawn "$udid" launchctl list | grep -q dev.smartvpn.app; then
+  # Read the whole list before searching it: with pipefail, grep -q exits at
+  # the first match, launchctl gets SIGPIPE writing the rest, and the
+  # pipeline fails even though the app is running. That was the
+  # intermittent "Child process terminated with signal 13" failure.
+  running=$(xcrun simctl spawn "$udid" launchctl list || true)
+  if ! grep -q dev.smartvpn.app <<<"$running"; then
     echo "the app is not running after launch"
     report=$(ls -t "$HOME"/Library/Logs/DiagnosticReports/SmartVPN* 2>/dev/null | head -1 || true)
     if [ -n "$report" ]; then echo "crash report $report:"; head -n 120 "$report"; fi

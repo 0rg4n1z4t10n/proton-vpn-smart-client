@@ -32,7 +32,7 @@ func TestProxiesFollowRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sys.Close()
+	defer drainClose(sys)
 	api := proton.NewClient()
 	e, err := New(Options{API: api, Logf: tunnel.TestLogf(t), ProbeWithMainKey: true, ProxyDial: snet.DialContext})
 	if err != nil {
