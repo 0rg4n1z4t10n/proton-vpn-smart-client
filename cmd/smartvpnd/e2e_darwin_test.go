@@ -24,10 +24,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/engine"
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/internal/fakeproton"
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/engine"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/internal/fakeproton"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/proton"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/tunnel"
 	"golang.org/x/net/dns/dnsmessage"
 )
 

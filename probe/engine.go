@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/proton"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/tunnel"
 )
 
 // Candidate is a server to probe: the logical server and the machine behind

@@ -46,7 +46,7 @@ A menu bar app on macOS and an app on iOS, from the same Swift sources.
 ### Install on macOS
 
 Install `SmartVPN-<version>-macos.pkg` from the
-[latest release](https://github.com/t0rr3sp3dr0/proton-vpn-smart-client/releases/latest)
+[latest release](https://github.com/0rg4n1z4t10n/proton-vpn-smart-client/releases/latest)
 (right-click > Open the first time, as it isn't notarized). It puts
 SmartVPN in Applications and starts a small helper (`smartvpnd`) as root, which
 creates the tunnel, its routes and DNS. The app talks to the helper over a
@@ -86,7 +86,7 @@ through each server's WireGuard tunnel, then ranks them. It needs no root: the
 tunnels run in user space.
 
 Install `vpnprobe-<version>-macos.pkg` from the
-[latest release](https://github.com/t0rr3sp3dr0/proton-vpn-smart-client/releases/latest).
+[latest release](https://github.com/0rg4n1z4t10n/proton-vpn-smart-client/releases/latest).
 The PKG isn't notarized, so open it with right-click > Open the first time.
 
 ```sh

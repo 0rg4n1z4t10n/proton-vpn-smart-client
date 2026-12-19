@@ -14,9 +14,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/account"
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/store"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/account"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/proton"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/store"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

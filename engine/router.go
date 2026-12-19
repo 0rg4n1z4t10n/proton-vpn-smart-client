@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/tunnel"
 )
 
 // pathSink is where the router sends packets for one domain set: a WireGuard

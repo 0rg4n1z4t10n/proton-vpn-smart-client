@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/proton"
 )
 
 // Proton limits how often an account may register keys. The engine makes a

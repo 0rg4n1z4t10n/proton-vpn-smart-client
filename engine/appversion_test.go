@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/proton"
 )
 
 func offlineAPI() *proton.Client {

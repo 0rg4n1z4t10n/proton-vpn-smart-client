@@ -6,8 +6,8 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/openvpn"
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/openvpn"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/tunnel"
 )
 
 // session is one tunnel to one server, WireGuard or OpenVPN, shared by

@@ -10,7 +10,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/tunnel"
 )
 
 // Transports lists the transports end-to-end tests should cover here.

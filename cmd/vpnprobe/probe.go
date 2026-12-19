@@ -14,9 +14,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/account"
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/probe"
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/account"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/probe"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/proton"
 )
 
 // source gives the server list and the key, from Proton or from files for

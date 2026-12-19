@@ -4,7 +4,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/proton"
 )
 
 // Proton's API checks x-pm-appversion and refuses sign-ins from apps it

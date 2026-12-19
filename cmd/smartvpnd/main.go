@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/engine"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/engine"
 )
 
 var (

@@ -1,4 +1,4 @@
-module github.com/t0rr3sp3dr0/proton-vpn-smart-client
+module github.com/0rg4n1z4t10n/proton-vpn-smart-client
 
 go 1.26.1
 

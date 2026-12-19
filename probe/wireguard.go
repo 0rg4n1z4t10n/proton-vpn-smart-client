@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
+	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/tunnel"
 )
 
 // WireGuardConnector opens a user space WireGuard tunnel (tunnel.NetTunnel)
