@@ -302,11 +302,10 @@ struct CountryServers: View {
     @EnvironmentObject var model: AppModel
     let code: String
     @State private var showAll = false
-    @State private var pinging = false
 
     private static let firstPage = 25
 
-    private var servers: [ServerInfo] { model.servers(in: code) }
+    private var servers: [ServerInfo] { model.listedServers(in: code) }
 
     var body: some View {
         let sel = model.settings.defaultSelection
@@ -344,7 +343,6 @@ struct CountryServers: View {
 
             HStack {
                 Text("Servers").font(.subheadline.weight(.semibold))
-                if pinging { ProgressView().controlSize(.small) }
                 Spacer()
             }
             .padding(.top, 10)
@@ -361,7 +359,7 @@ struct CountryServers: View {
                                   ping: model.pings[srv.name],
                                   probe: model.lastProbe[srv.name],
                                   rate: model.rates[srv.name],
-                                  pinged: !pinging,
+                                  pinged: !model.pinging.contains(srv.name),
                                   speed: model.speeds[srv.name],
                                   testing: model.speedTesting == srv.name)
                     }
@@ -391,9 +389,7 @@ struct CountryServers: View {
                 .padding(.top, 6)
         }
         .task(id: code) {
-            pinging = true
             await model.ping(country: code)
-            pinging = false
         }
     }
 }

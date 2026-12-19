@@ -17,6 +17,8 @@ final class AppModel: ObservableObject {
     /// Round-trip times in milliseconds by server name, measured when a
     /// country is opened.
     @Published var pings: [String: Double] = [:]
+    /// Servers whose ping is on its way.
+    @Published var pinging: Set<String> = []
     /// Live transfer rates in bytes per second by server name, for the
     /// servers carrying traffic now.
     @Published var rates: [String: TransferRate] = [:]
@@ -68,8 +70,8 @@ final class AppModel: ObservableObject {
         showUnavailable ? locations : locations.filter { !$0.locked }
     }
 
-    /// A country's servers for the lists, usable ones first.
-    func servers(in country: String) -> [ServerInfo] {
+    /// A country's servers for the home lists, usable ones first.
+    func listedServers(in country: String) -> [ServerInfo] {
         servers.filter { $0.country == country && (showUnavailable || $0.inPlan) }
             .sorted { a, b in
                 if a.online != b.online { return a.online }
@@ -173,15 +175,33 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Pings a country's servers (the ones that can be used first) and
-    /// merges the results into `pings`. Sends no key and opens no session.
+    /// Pings a country's servers (the usable ones first), a few at a time,
+    /// and shows each result as soon as it arrives. A ping sends no key
+    /// and opens no session; each server has its own short timeout in the
+    /// engine, so a slow one never holds up the others.
     func ping(country: String) async {
-        let names = servers.filter { $0.country == country }
-            .sorted { ($0.inPlan && $0.online ? 0 : 1, $0.score) < ($1.inPlan && $1.online ? 0 : 1, $1.score) }
+        let names = servers.filter { $0.country == country && $0.online }
+            .sorted { ($0.inPlan ? 0 : 1, $0.score) < ($1.inPlan ? 0 : 1, $1.score) }
             .map(\.name)
         guard !names.isEmpty else { return }
-        if let r = try? await client.call(EngineRequest(cmd: "ping", names: names)), let p = r.pings {
-            pings.merge(p) { _, new in new }
+        pinging.formUnion(names)
+        defer { pinging.subtract(names) }
+        let client = self.client
+        await withTaskGroup(of: (String, Double?).self) { group in
+            var queue = names[...]
+            for _ in 0..<8 {
+                guard let name = queue.popFirst() else { break }
+                group.addTask { (name, try? await client.call(EngineRequest(cmd: "ping", names: [name])).pings?[name]) }
+            }
+            while let (name, ms) = await group.next() {
+                await MainActor.run {
+                    if let ms { self.pings[name] = ms } else { self.pings.removeValue(forKey: name) }
+                    self.pinging.remove(name)
+                }
+                if let more = queue.popFirst() {
+                    group.addTask { (more, try? await client.call(EngineRequest(cmd: "ping", names: [more])).pings?[more]) }
+                }
+            }
         }
     }
 

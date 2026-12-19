@@ -860,6 +860,11 @@ func (e *Engine) setPath(ctx context.Context, r *running, set string, sel Select
 		}
 		e.logf("probing %d of %d servers in %s for %q", len(pick), len(cands), sel.Country, set)
 		results = e.prober.Probe(ctx, pick, spec)
+		for _, r := range results {
+			if !r.OK {
+				e.logf("probe of %s for %q failed: %s", r.Endpoint.Logical, set, r.Error)
+			}
+		}
 		best, switchTo := shouldSwitch(current, results, spec.SwitchMarginPercent)
 		e.mu.Lock()
 		p.results, p.lastProbe = results, time.Now()

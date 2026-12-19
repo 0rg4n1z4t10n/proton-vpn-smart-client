@@ -186,21 +186,15 @@ func TestDaemonEndToEnd(t *testing.T) {
 	if got := get(); got != "CH#1" {
 		t.Fatalf("default path reached %q, want CH#1", got)
 	}
-	// The fake servers answer every A query with 10.2.0.1, and the runner's
-	// own background lookups go through the tunnel's DNS too, so one of
-	// them can move 10.2.0.1 back to the default set between our lookup
-	// and our request. Resolve again before calling it a failure.
+	// The fake servers resolve only names under .test, so the runner's own
+	// background lookups can't remap 10.2.0.1 between our lookup and our
+	// request: one try must land on the right server.
 	reachAfter := func(name, want, what string) {
 		t.Helper()
-		var got string
-		for i := 0; i < 3; i++ {
-			resolve(name)
-			if got = get(); got == want {
-				return
-			}
-			t.Logf("after resolving %s, reached %q; resolving again", name, got)
+		resolve(name)
+		if got := get(); got != want {
+			t.Fatalf("after resolving a %s name, reached %q, want %s", what, got, want)
 		}
-		t.Fatalf("after resolving a %s name, reached %q, want %s", what, got, want)
 	}
 	reachAfter("www.video.test", "US#1", "video")
 	reachAfter("www.news.test", "DE#2", "news")

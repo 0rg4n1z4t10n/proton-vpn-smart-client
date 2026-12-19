@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -111,11 +112,20 @@ func dnsLoop(pc net.PacketConn) {
 		if err != nil {
 			continue
 		}
-		b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, RecursionAvailable: true})
+		// Only the tests' own names (under .test) resolve. Answering every
+		// name let the CI runner's background lookups (Apple's services)
+		// map 10.2.0.1 to the default set between a test's lookup and its
+		// request, so the request went to the wrong server.
+		ours := strings.HasSuffix(strings.ToLower(q.Name.String()), ".test.")
+		hdr := dnsmessage.Header{ID: h.ID, Response: true, RecursionAvailable: true}
+		if !ours {
+			hdr.RCode = dnsmessage.RCodeNameError
+		}
+		b := dnsmessage.NewBuilder(nil, hdr)
 		b.StartQuestions()
 		b.Question(q)
 		b.StartAnswers()
-		if q.Type == dnsmessage.TypeA {
+		if ours && q.Type == dnsmessage.TypeA {
 			b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 60}, dnsmessage.AResource{A: tunnel.DNSv4.As4()})
 		}
 		out, _ := b.Finish()

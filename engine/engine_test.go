@@ -63,9 +63,13 @@ func TestEngineRoutesDomainSets(t *testing.T) {
 	s.DomainSets = []DomainSet{
 		{ID: "video", Domains: []string{"video.test"}, Enabled: true, Selection: Selection{Mode: ModeManual, Server: "US#1"}},
 		{ID: "news", Domains: []string{"news.test"}, Enabled: true, Selection: Selection{Mode: ModeProbe, Country: "DE",
-			Probe: &ProbeSpec{URL: "http://10.2.0.1/", SamplePercent: 100, TimeoutSeconds: 10}}},
+			Probe: &ProbeSpec{URL: "http://10.2.0.1/", SamplePercent: 100, TimeoutSeconds: 30}}},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	// The probe timeout leaves room for WireGuard's 5 s handshake retry:
+	// under the race detector on a busy macOS runner, a probe of DE#2 ran
+	// out of its 10 s and the set fell back to DE#1. The engine now logs
+	// why each probe failed, so a repeat shows its cause.
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if err := e.SetSettings(ctx, s); err != nil {
 		t.Fatal(err)

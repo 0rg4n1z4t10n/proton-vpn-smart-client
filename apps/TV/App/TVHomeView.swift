@@ -331,9 +331,8 @@ struct TVCountryServers: View {
     @EnvironmentObject var model: AppModel
     let code: String
     @State private var showAll = false
-    @State private var pinging = false
 
-    private var servers: [ServerInfo] { model.servers(in: code) }
+    private var servers: [ServerInfo] { model.listedServers(in: code) }
 
     var body: some View {
         let sel = model.settings.defaultSelection
@@ -378,7 +377,7 @@ struct TVCountryServers: View {
                         }
                         Spacer()
                         ServerTrailing(server: srv, current: sel.mode == .manual && sel.server == srv.name,
-                                       ping: model.pings[srv.name], pinging: pinging,
+                                       ping: model.pings[srv.name], pinging: model.pinging.contains(srv.name),
                                        extras: ServerStats.extras(probe: model.lastProbe[srv.name], rate: model.rates[srv.name],
                                                                   speed: model.speeds[srv.name], testing: model.speedTesting == srv.name),
                                        meterWidth: 80)
@@ -402,9 +401,7 @@ struct TVCountryServers: View {
             }
         }
         .task(id: code) {
-            pinging = true
             await model.ping(country: code)
-            pinging = false
         }
     }
 }

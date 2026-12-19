@@ -13,9 +13,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/signal"
 	"runtime"
 	"runtime/debug"
 	"sync"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -24,6 +26,14 @@ import (
 	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/engine"
 	"github.com/0rg4n1z4t10n/proton-vpn-smart-client/tunnel"
 )
+
+// A write to stdout or stderr that hits a closed pipe (the simulator's log
+// relay, Xcode detaching) makes the Go runtime kill the whole process with
+// SIGPIPE unless Go itself was told to ignore it: the host's
+// signal(SIGPIPE, SIG_IGN) isn't enough, because the runtime checks its own
+// list and then resets the handler before raising the signal. The write then
+// just fails with EPIPE.
+func init() { signal.Ignore(syscall.SIGPIPE) }
 
 var (
 	mu   sync.Mutex
