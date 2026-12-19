@@ -95,9 +95,7 @@ func (s Selection) Validate() error {
 			return fmt.Errorf("manual selection needs a server")
 		}
 	case ModeFastest:
-		if s.Country == "" {
-			return fmt.Errorf("fastest selection needs a country")
-		}
+		// No country: the best server anywhere in the plan.
 	case ModeDirect:
 	case ModeProbe:
 		if s.Country == "" {

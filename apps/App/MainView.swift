@@ -7,7 +7,7 @@ struct MainView: View {
         NavigationStack {
             Group {
                 if model.status.signedIn {
-                    SignedInView()
+                    HomeView()
                 } else {
                     SignInView()
                 }
@@ -15,69 +15,6 @@ struct MainView: View {
             .navigationTitle("SmartVPN")
         }
         .onAppear { model.startPolling() }
-    }
-}
-
-struct SignedInView: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        Form {
-            Section { ConnectionHeader() }
-            if let paths = model.status.paths, !paths.isEmpty {
-                Section("Routes") {
-                    ForEach(paths) { PathRow(path: $0) }
-                }
-            }
-            Section("Connection") {
-                NavigationLink("Protocol, transport and server") { ConnectionSettingsView() }
-                NavigationLink("Domain sets") { DomainSetsView() }
-                NavigationLink("Log") { LogView() }
-            }
-            Section("Account") {
-                LabeledContent("Signed in as", value: model.status.username ?? "")
-                LabeledContent("Plan", value: model.status.plan ?? "")
-                LabeledContent("Engine", value: model.client.kindLabel)
-                Button("Sign out", role: .destructive) { Task { await model.signOut() } }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-struct ConnectionHeader: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: model.status.connected ? "lock.shield.fill" : "shield.slash")
-                    .foregroundStyle(model.status.connected ? .green : .secondary)
-                    .font(.title2)
-                VStack(alignment: .leading) {
-                    Text(model.status.connected ? "Connected" : "Not connected").font(.headline)
-                    if let p = model.status.paths?.first, let server = p.server {
-                        Text("\(Countries.flag(p.country ?? "")) \(server) over \(model.status.transport?.uppercased() ?? "")")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                if model.busy { ProgressView().controlSize(.small) }
-            }
-            if model.status.signedIn {
-                Button(model.status.connected ? "Disconnect" : "Connect") {
-                    Task { model.status.connected ? await model.disconnect() : await model.connect() }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.busy)
-            }
-            if let e = model.errorMessage {
-                Text(e).font(.footnote).foregroundStyle(.red)
-            }
-            if let d = model.daemon?.lastError, !d.isEmpty, model.errorMessage == nil {
-                Text(d).font(.footnote).foregroundStyle(.red)
-            }
-        }
     }
 }
 

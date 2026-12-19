@@ -29,6 +29,55 @@ final class AppModel: ObservableObject {
         Array(Set(servers.filter { $0.country == country && $0.inPlan }.compactMap(\.city))).sorted()
     }
 
+    /// Every country with servers: in the plan first (by name), then the
+    /// ones the plan doesn't include.
+    var locations: [(code: String, count: Int, locked: Bool)] {
+        var count: [String: Int] = [:]
+        var all = Set<String>()
+        for s in servers {
+            all.insert(s.country)
+            if s.inPlan && s.online { count[s.country, default: 0] += 1 }
+        }
+        return all.map { (code: $0, count: count[$0] ?? 0, locked: (count[$0] ?? 0) == 0) }
+            .sorted { a, b in
+                if a.locked != b.locked { return !a.locked }
+                return Countries.name(a.code) < Countries.name(b.code)
+            }
+    }
+
+    /// A short label for where a selection connects.
+    func locationLabel(_ sel: Selection) -> String {
+        switch sel.mode {
+        case .manual: return sel.server ?? "a server"
+        case .direct: return "no VPN"
+        case .probe: return "\(Countries.flag(sel.country ?? "")) best in \(Countries.name(sel.country ?? "")) by probe"
+        case .fastest:
+            guard let c = sel.country, !c.isEmpty else { return "fastest anywhere" }
+            return "\(Countries.flag(c)) fastest in \(Countries.name(c))"
+        }
+    }
+
+    /// Connects to the best server anywhere in the plan.
+    func quickConnect() async { await connect(country: nil) }
+
+    /// Points the default route at a country (nil for anywhere) and
+    /// connects. A probe set up for the default route is kept when the
+    /// country changes.
+    func connect(country: String?) async {
+        var s = settings
+        var sel = s.defaultSelection
+        if sel.mode == .probe, country != nil, sel.probe != nil {
+            sel.country = country
+        } else {
+            sel = Selection(mode: .fastest, country: country, secureCore: sel.secureCore)
+        }
+        sel.city = nil
+        sel.server = nil
+        s.defaultSelection = sel
+        if s != settings { await save(s) }
+        if errorMessage == nil && !status.connected { await connect() }
+    }
+
     func servers(in country: String) -> [ServerInfo] {
         servers.filter { $0.country == country && $0.inPlan && $0.online }
     }

@@ -223,7 +223,7 @@ func serverInfos(logic []proton.LogicalServer, maxTier int) []ServerInfo {
 // setAppVersion changes the x-pm-appversion header and remembers it.
 func (e *Engine) setAppVersion(v string) {
 	v = strings.TrimSpace(v)
-	if v == proton.DefaultAppVersion {
+	if v == e.api.AppVersion {
 		v = ""
 	}
 	e.mu.Lock()

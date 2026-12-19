@@ -14,6 +14,8 @@ type Status struct {
 	Paths     []PathStatus `json:"paths,omitempty"`
 	// AppVersion is the x-pm-appversion header Proton gets.
 	AppVersion string `json:"appVersion"`
+	// DefaultAppVersion is what AppVersion is when no override is saved.
+	DefaultAppVersion string `json:"defaultAppVersion"`
 }
 
 // PathStatus is where the default route or one domain set goes.
@@ -64,11 +66,12 @@ func (e *Engine) Status() Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	st := Status{
-		SignedIn:   sess != nil && !sess.Anonymous && !sess.Needs2FA,
-		Plan:       e.st.Plan,
-		Transport:  string(e.st.Settings.transport()),
-		Protocol:   e.st.Settings.protocol(),
-		AppVersion: appVersion,
+		SignedIn:          sess != nil && !sess.Anonymous && !sess.Needs2FA,
+		Plan:              e.st.Plan,
+		Transport:         string(e.st.Settings.transport()),
+		Protocol:          e.st.Settings.protocol(),
+		AppVersion:        appVersion,
+		DefaultAppVersion: e.api.AppVersion,
 	}
 	if sess != nil {
 		st.Username = sess.Username

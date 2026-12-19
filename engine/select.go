@@ -40,7 +40,8 @@ func candidates(logicals []proton.LogicalServer, sel Selection, lk link, maxTier
 				continue
 			}
 		} else {
-			if !strings.EqualFold(l.ExitCountry, sel.Country) {
+			// No country means any: quick connect picks the best score.
+			if sel.Country != "" && !strings.EqualFold(l.ExitCountry, sel.Country) {
 				continue
 			}
 			if sel.City != "" && !strings.EqualFold(l.City, sel.City) {
@@ -79,6 +80,9 @@ func candidates(logicals []proton.LogicalServer, sel Selection, lk link, maxTier
 func errNoServer(sel Selection) error {
 	if sel.Mode == ModeManual {
 		return fmt.Errorf("server %s is offline, not in your plan, or lacks this transport", sel.Server)
+	}
+	if sel.Country == "" {
+		return fmt.Errorf("no online server for this transport and plan")
 	}
 	return fmt.Errorf("no online server in %s for this transport and plan", sel.Country)
 }

@@ -134,8 +134,10 @@ struct EngineStatus: Codable, Equatable {
     var connected: Bool = false
     var since: String?
     var transport: String?
+    var `protocol`: String?
     var paths: [PathStatus]?
     var appVersion: String?
+    var defaultAppVersion: String?
 }
 
 struct ServerInfo: Codable, Identifiable, Equatable {

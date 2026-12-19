@@ -51,15 +51,20 @@ type Options struct {
 	// tls-crypt key (tests).
 	OpenVPNCA       *x509.CertPool
 	OpenVPNTLSCrypt *openvpn.StaticKey
+	// AppVersion is the default x-pm-appversion; "" means the platform's
+	// (PlatformAppVersion). A value saved at sign-in overrides it.
+	AppVersion string
 }
 
 // Engine is the VPN core. One engine runs inside each host: the packet
 // tunnel extension, the macOS helper daemon, or the app (sign-in and
 // server list only).
 type Engine struct {
-	opts   Options
-	api    *proton.Client
-	prober Prober
+	opts Options
+	api  *proton.Client
+	// defaultAppVersion is the identity sent when none is saved.
+	defaultAppVersion string
+	prober            Prober
 
 	mu    sync.Mutex
 	st    state
@@ -123,8 +128,19 @@ func New(opts Options) (*Engine, error) {
 	if st.Session != nil {
 		e.api.SetSession(st.Session)
 	}
-	if st.AppVersion != "" {
-		e.api.SetAppVersion(st.AppVersion)
+	e.defaultAppVersion = opts.AppVersion
+	if e.defaultAppVersion == "" {
+		e.defaultAppVersion = PlatformAppVersion()
+	}
+	if e.api.AppVersion == proton.DefaultAppVersion {
+		e.api.AppVersion = e.defaultAppVersion
+	}
+	if staleOverride(st.AppVersion) {
+		e.logf("app identity %q replaced by %q", st.AppVersion, e.api.AppVersion)
+		e.st.AppVersion = ""
+	}
+	if e.st.AppVersion != "" {
+		e.api.SetAppVersion(e.st.AppVersion)
 	}
 	e.api.OnSessionChange = func(s *proton.Session) {
 		e.mu.Lock()
