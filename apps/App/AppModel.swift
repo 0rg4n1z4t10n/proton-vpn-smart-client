@@ -25,6 +25,9 @@ final class AppModel: ObservableObject {
     /// Speed test results by server name, and the server being tested now.
     @Published var speeds: [String: SpeedResult] = [:]
     @Published var speedTesting: String?
+    /// Servers waiting for a speed test, in order.
+    @Published var speedQueue: [String] = []
+    private var speedRunner: Task<Void, Never>?
     /// The server list has loaded at least once.
     @Published var serversLoaded = false
     /// One switch for every list: show countries and servers that the
@@ -48,26 +51,31 @@ final class AppModel: ObservableObject {
         Array(Set(servers.filter { $0.country == country && $0.inPlan }.compactMap(\.city))).sorted()
     }
 
-    /// Every country with servers: in the plan first (by name), then the
-    /// ones the plan doesn't include.
-    var locations: [(code: String, count: Int, locked: Bool)] {
-        var count: [String: Int] = [:]
-        var all = Set<String>()
+    /// Every country with servers: the ones with servers in the plan first
+    /// (by name), then the others.
+    var locations: [LocationInfo] {
+        var available: [String: Int] = [:]
+        var total: [String: Int] = [:]
         for s in servers {
-            all.insert(s.country)
-            if s.inPlan && s.online { count[s.country, default: 0] += 1 }
+            total[s.country, default: 0] += 1
+            if s.inPlan && s.online { available[s.country, default: 0] += 1 }
         }
-        return all.map { (code: $0, count: count[$0] ?? 0, locked: (count[$0] ?? 0) == 0) }
+        return total.keys.map { LocationInfo(code: $0, available: available[$0] ?? 0, total: total[$0] ?? 0) }
             .sorted { a, b in
                 if a.locked != b.locked { return !a.locked }
                 return Countries.name(a.code) < Countries.name(b.code)
             }
     }
 
-    /// The countries the lists show: unavailable ones only when the switch
-    /// says so.
-    var visibleLocations: [(code: String, count: Int, locked: Bool)] {
+    /// The countries the lists show: the ones outside the plan only when
+    /// the filter says so.
+    var visibleLocations: [LocationInfo] {
         showUnavailable ? locations : locations.filter { !$0.locked }
+    }
+
+    /// Every server, available in the plan and online, against all of them.
+    var serverTotals: (available: Int, total: Int) {
+        (servers.filter { $0.inPlan && $0.online }.count, servers.count)
     }
 
     /// A country's servers for the home lists, usable ones first.
@@ -205,18 +213,47 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Runs a speed test on one server: a short tunnel with the probe key
-    /// (no new key or certificate), a few seconds of download and upload.
-    func speedTest(server: String) async {
-        guard speedTesting == nil else { return }
-        speedTesting = server
-        defer { speedTesting = nil }
-        do {
-            let r = try await client.call(EngineRequest(cmd: "speedtest", server: server))
-            if let s = r.speed { speeds[server] = s }
-        } catch {
-            speeds[server] = SpeedResult(server: server, error: error.localizedDescription)
+    /// Adds a server to the speed test queue. Tests run one at a time: a
+    /// short tunnel with the probe key (no new key or certificate), a few
+    /// seconds of download and upload.
+    func speedTest(server: String) {
+        guard speedTesting != server, !speedQueue.contains(server) else { return }
+        speedQueue.append(server)
+        if speedRunner == nil {
+            speedRunner = Task { await self.runSpeedQueue() }
         }
+    }
+
+    func speedState(_ server: String) -> SpeedState {
+        if speedTesting == server { return .running }
+        if speedQueue.contains(server) { return .queued }
+        return .idle
+    }
+
+    /// Takes a server out of the queue, or stops its test if it is running.
+    func cancelSpeedTest(server: String) {
+        if let i = speedQueue.firstIndex(of: server) {
+            speedQueue.remove(at: i)
+        } else if speedTesting == server {
+            Task { _ = try? await client.send(EngineRequest(cmd: "speedtestCancel")) }
+        }
+    }
+
+    private func runSpeedQueue() async {
+        while !speedQueue.isEmpty {
+            let server = speedQueue.removeFirst()
+            speedTesting = server
+            do {
+                let r = try await client.call(EngineRequest(cmd: "speedtest", server: server))
+                if let s = r.speed {
+                    if s.error == "cancelled" { speeds.removeValue(forKey: server) } else { speeds[server] = s }
+                }
+            } catch {
+                speeds[server] = SpeedResult(server: server, error: error.localizedDescription)
+            }
+            speedTesting = nil
+        }
+        speedRunner = nil
     }
 
     /// The latest probe result for each server, from every route's last probe.
@@ -367,4 +404,15 @@ final class AppModel: ObservableObject {
 struct TransferRate: Equatable {
     var down: Double
     var up: Double
+}
+
+/// A country in the lists: how many of its servers the plan can use now,
+/// out of all of them.
+struct LocationInfo: Identifiable, Equatable {
+    let code: String
+    let available: Int
+    let total: Int
+    var id: String { code }
+    var locked: Bool { available == 0 }
+    var countText: String { "\(available)/\(total) servers" }
 }

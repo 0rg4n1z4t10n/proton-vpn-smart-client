@@ -13,6 +13,10 @@ import os
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let log = Logger(subsystem: "dev.smartvpn", category: "tunnel")
     private let queue = DispatchQueue(label: "dev.smartvpn.tunnel")
+    /// App messages run side by side (the engine is safe to call from
+    /// several threads), so a long one such as a speed test never holds up
+    /// status polls or the request that cancels it.
+    private let messages = DispatchQueue(label: "dev.smartvpn.tunnel.messages", attributes: .concurrent)
 
     /// The provider the engine's route callback talks to.
     private static weak var current: PacketTunnelProvider?
@@ -143,10 +147,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
-        queue.async {
+        messages.async {
             let reply = GoEngine.handle(messageData)
             if let r = try? JSONDecoder().decode(EngineResponse.self, from: reply), r.reconnectNeeded == true {
-                self.restart()
+                self.queue.sync { self.restart() }
             }
             completionHandler?(reply)
         }

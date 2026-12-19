@@ -67,25 +67,31 @@ struct MenuContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if model.status.signedIn {
-                StatusHero(size: 84, compact: true)
-                    .frame(maxWidth: .infinity)
+                StatusHeader(compact: true)
                 Divider()
-                Text("Connect To").font(.caption).foregroundStyle(.secondary)
-                ScrollView {
-                    VStack(spacing: 0) {
-                        if !model.serversLoaded {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text("Loading countries…").foregroundStyle(.secondary)
+                Text("Connect To").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                if !model.serversLoaded {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading countries…").foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } else {
+                    let rows = model.locations.filter { !$0.locked }
+                    // A scroll view in a menu bar panel takes no height of its
+                    // own, which left this list empty: give it the rows'.
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            let t = model.serverTotals
+                            LocationRow(code: nil, countText: "\(t.available)/\(t.total) servers", locked: false)
+                            ForEach(rows) { c in
+                                Divider()
+                                LocationRow(code: c.code, countText: c.countText, locked: false)
                             }
-                            .padding(.vertical, 8)
-                        }
-                        ForEach(model.locations.filter { !$0.locked }, id: \.code) { c in
-                            LocationRow(code: c.code, count: c.count, locked: false)
                         }
                     }
+                    .frame(height: min(CGFloat(rows.count + 1) * 52, 300))
                 }
-                .frame(maxHeight: 220)
             } else {
                 Text("Sign in to Proton in the SmartVPN window.")
                     .foregroundStyle(.secondary)
@@ -98,7 +104,7 @@ struct MenuContent: View {
             }
         }
         .padding()
-        .frame(width: 320)
+        .frame(width: 340)
         .onAppear { model.startPolling() }
     }
 

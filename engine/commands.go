@@ -225,6 +225,8 @@ func (e *Engine) Handle(ctx context.Context, r Request) Response {
 			return fail(err)
 		}
 		resp.Speed = &res
+	case "speedtestCancel":
+		e.CancelSpeedTest()
 	default:
 		return fail(errors.New("unknown command " + r.Cmd))
 	}

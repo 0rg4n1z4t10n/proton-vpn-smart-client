@@ -26,7 +26,7 @@ struct TVHomeView: View {
                 Section("Locations") {
                     TextField("Search countries", text: $search)
                         .autocorrectionDisabled()
-                    Toggle("Show Unavailable in Your Plan", isOn: $model.showUnavailable)
+                    Toggle("Include Locations Outside My Plan", isOn: $model.showUnavailable)
                     if !model.serversLoaded {
                         HStack(spacing: 20) {
                             ProgressView()
@@ -34,10 +34,10 @@ struct TVHomeView: View {
                         }
                         .focusable()
                     } else if search.isEmpty {
-                        TVLocationRow(code: nil, count: model.servers.filter { $0.inPlan && $0.online }.count, locked: false)
+                        TVLocationRow(code: nil, countText: "\(model.serverTotals.available)/\(model.serverTotals.total) servers", locked: false)
                     }
-                    ForEach(filtered, id: \.code) { c in
-                        TVCountryRow(code: c.code, count: c.count, locked: c.locked, expanded: expanded == c.code) {
+                    ForEach(filtered) { c in
+                        TVCountryRow(code: c.code, countText: c.countText, locked: c.locked, expanded: expanded == c.code) {
                             expanded = expanded == c.code ? nil : c.code
                         }
                         if expanded == c.code {
@@ -55,7 +55,7 @@ struct TVHomeView: View {
         .padding(.horizontal, 40)
     }
 
-    private var filtered: [(code: String, count: Int, locked: Bool)] {
+    private var filtered: [LocationInfo] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         return model.visibleLocations.filter { q.isEmpty || Countries.name($0.code).lowercased().contains(q) || $0.code.lowercased() == q }
     }
@@ -155,7 +155,7 @@ struct TVStatusHero: View {
 struct TVLocationRow: View {
     @EnvironmentObject var model: AppModel
     let code: String?
-    let count: Int
+    let countText: String
     let locked: Bool
 
     private var isCurrent: Bool {
@@ -171,7 +171,7 @@ struct TVLocationRow: View {
                 Text(code.map(Countries.flag) ?? "⚡️").font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(code.map(Countries.name) ?? "Fastest Anywhere")
-                    Text(locked ? "Unavailable in Your Plan" : "\(count) server\(count == 1 ? "" : "s")")
+                    Text(countText)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -290,7 +290,7 @@ func tvBytes(_ v: UInt64) -> String {
 struct TVCountryRow: View {
     @EnvironmentObject var model: AppModel
     let code: String
-    let count: Int
+    let countText: String
     let locked: Bool
     let expanded: Bool
     let toggle: () -> Void
@@ -301,7 +301,7 @@ struct TVCountryRow: View {
                 Text(Countries.flag(code)).font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Countries.name(code))
-                    Text(locked ? "Unavailable in Your Plan" : "\(count) server\(count == 1 ? "" : "s")")
+                    Text(countText)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -372,7 +372,7 @@ struct TVCountryServers: View {
                         ServerTrailing(server: srv, current: sel.mode == .manual && sel.server == srv.name,
                                        ping: model.pings[srv.name], pinging: model.pinging.contains(srv.name),
                                        extras: ServerStats.extras(probe: model.lastProbe[srv.name], rate: model.rates[srv.name],
-                                                                  speed: model.speeds[srv.name], testing: model.speedTesting == srv.name),
+                                                                  speed: model.speeds[srv.name], state: model.speedState(srv.name)),
                                        meterWidth: 80)
                     }
                     .padding(.leading, 40)
@@ -380,12 +380,26 @@ struct TVCountryServers: View {
                 .disabled(!srv.inPlan || !srv.online || model.busy)
                 .opacity(srv.inPlan && srv.online ? 1 : 0.5)
                 .contextMenu {
-                    Button {
-                        Task { await model.speedTest(server: srv.name) }
-                    } label: {
-                        Label("Test Speed", systemImage: "speedometer")
+                    switch model.speedState(srv.name) {
+                    case .idle:
+                        Button {
+                            model.speedTest(server: srv.name)
+                        } label: {
+                            Label("Test Speed", systemImage: "speedometer")
+                        }
+                    case .queued:
+                        Button {
+                            model.cancelSpeedTest(server: srv.name)
+                        } label: {
+                            Label("Remove from Speed Test Queue", systemImage: "clock")
+                        }
+                    case .running:
+                        Button {
+                            model.cancelSpeedTest(server: srv.name)
+                        } label: {
+                            Label("Stop Speed Test", systemImage: "stop.circle")
+                        }
                     }
-                    .disabled(model.speedTesting != nil)
                 }
             }
             if all.count > shown.count {

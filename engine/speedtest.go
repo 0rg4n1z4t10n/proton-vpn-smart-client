@@ -37,8 +37,8 @@ type SpeedResult struct {
 }
 
 // SpeedTest measures one server's latency, download and upload speed.
-func (e *Engine) SpeedTest(ctx context.Context, server string) (SpeedResult, error) {
-	res := SpeedResult{Server: server}
+func (e *Engine) SpeedTest(ctx context.Context, server string) (res SpeedResult, err error) {
+	res = SpeedResult{Server: server}
 	np, ok := e.prober.(*netProber)
 	if !ok {
 		return res, errors.New("speed tests need the built-in prober")
@@ -62,6 +62,23 @@ func (e *Engine) SpeedTest(ctx context.Context, server string) (SpeedResult, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
+	e.speedMu.Lock()
+	if e.speedCancel != nil {
+		e.speedMu.Unlock()
+		return res, errors.New("another speed test is running")
+	}
+	e.speedCancel = cancel
+	e.speedMu.Unlock()
+	defer func() {
+		e.speedMu.Lock()
+		e.speedCancel = nil
+		e.speedMu.Unlock()
+	}()
+	defer func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			res = SpeedResult{Server: server, Error: "cancelled"}
+		}
+	}()
 	dial, closeFn, err := np.open(ctx, cands[0])
 	if err != nil {
 		return res, err
@@ -90,6 +107,17 @@ func (e *Engine) SpeedTest(ctx context.Context, server string) (SpeedResult, err
 		res.Error = "no data went through"
 	}
 	return res, nil
+}
+
+// CancelSpeedTest stops the running speed test, if any.
+func (e *Engine) CancelSpeedTest() bool {
+	e.speedMu.Lock()
+	defer e.speedMu.Unlock()
+	if e.speedCancel == nil {
+		return false
+	}
+	e.speedCancel()
+	return true
 }
 
 // speedMeasure runs one transfer for at most speedPhase and returns its

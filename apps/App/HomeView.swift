@@ -28,6 +28,8 @@ struct HomeView: View {
 /// button to connect or disconnect, and live figures underneath.
 struct StatusHeader: View {
     @EnvironmentObject var model: AppModel
+    /// The menu bar's smaller version, without the card around it.
+    var compact = false
 
     private var state: HeroState {
         if model.busy { return .working }
@@ -39,25 +41,32 @@ struct StatusHeader: View {
     }
 
     var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
+        if compact {
+            content
+        } else {
+            Card { content }
+        }
+    }
+
+    private var content: some View {
+            VStack(alignment: .leading, spacing: compact ? 10 : 12) {
+                HStack(spacing: compact ? 10 : 14) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: compact ? 9 : 12, style: .continuous)
                             .fill(state.color)
                         if state == .working {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(.white).controlSize(compact ? .small : .regular)
                         } else {
                             Image(systemName: state.symbol)
-                                .font(.system(size: 22, weight: .semibold))
+                                .font(.system(size: compact ? 17 : 22, weight: .semibold))
                                 .foregroundStyle(.white)
                         }
                     }
-                    .frame(width: 48, height: 48)
+                    .frame(width: compact ? 36 : 48, height: compact ? 36 : 48)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(state.title).font(.title3.weight(.semibold))
+                        Text(state.title).font(compact ? .headline : .title3.weight(.semibold))
                         Text(subtitle)
-                            .font(.subheadline)
+                            .font(compact ? .caption : .subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
@@ -70,7 +79,7 @@ struct StatusHeader: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(model.status.connected ? .red : .teal)
-                    .controlSize(.large)
+                    .controlSize(compact ? .regular : .large)
                     .disabled(model.busy)
                 }
 
@@ -109,7 +118,6 @@ struct StatusHeader: View {
                     Text(d).font(.footnote).foregroundStyle(.red)
                 }
             }
-        }
     }
 
     private var subtitle: String {
@@ -289,7 +297,7 @@ struct RoutesSummary: View {
 
 /// Countries to connect to, the ones in the plan first. Tapping a country
 /// opens it in place: the fastest server there, the best by probe, then its
-/// servers with load, ping, the last probe and live speed.
+/// servers with load, ping, the last probe and speed.
 struct LocationList: View {
     @EnvironmentObject var model: AppModel
     @Binding var search: String
@@ -298,9 +306,10 @@ struct LocationList: View {
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
+                HStack(spacing: 12) {
                     Text("Locations").font(.headline)
                     Spacer()
+                    LocationFilterMenu()
                     Button {
                         Task { await model.loadServers(refresh: true) }
                     } label: { Image(systemName: "arrow.clockwise") }
@@ -311,12 +320,6 @@ struct LocationList: View {
                 TextField("Search countries", text: $search)
                     .textFieldStyle(.roundedBorder)
                     .padding(.bottom, 8)
-                Toggle("Show Unavailable in Your Plan", isOn: $model.showUnavailable)
-                    .font(.callout)
-                    #if os(macOS)
-                    .toggleStyle(.checkbox)
-                    #endif
-                    .padding(.bottom, 8)
                 if !model.serversLoaded {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -324,16 +327,17 @@ struct LocationList: View {
                     }
                     .padding(.vertical, 8)
                 } else {
-                    LocationRow(code: nil, count: model.servers.filter { $0.inPlan && $0.online }.count, locked: false)
+                    let t = model.serverTotals
+                    LocationRow(code: nil, countText: "\(t.available)/\(t.total) servers", locked: false)
                 }
-                ForEach(model.serversLoaded ? filtered : [], id: \.code) { c in
+                ForEach(model.serversLoaded ? filtered : []) { c in
                     Divider()
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             expanded = expanded == c.code ? nil : c.code
                         }
                     } label: {
-                        LocationLabel(code: c.code, count: c.count, locked: c.locked,
+                        LocationLabel(code: c.code, countText: c.countText, locked: c.locked,
                                       current: model.isCurrent(country: c.code), expanded: expanded == c.code)
                     }
                     .buttonStyle(.plain)
@@ -349,9 +353,31 @@ struct LocationList: View {
         }
     }
 
-    private var filtered: [(code: String, count: Int, locked: Bool)] {
+    private var filtered: [LocationInfo] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         return model.visibleLocations.filter { q.isEmpty || Countries.name($0.code).lowercased().contains(q) || $0.code.lowercased() == q }
+    }
+}
+
+/// The Locations filter: whether countries and servers outside the plan
+/// are listed. The icon fills while they are.
+struct LocationFilterMenu: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Menu {
+            Toggle("Include Locations Outside My Plan", isOn: $model.showUnavailable)
+        } label: {
+            Image(systemName: model.showUnavailable
+                  ? "line.3.horizontal.decrease.circle.fill"
+                  : "line.3.horizontal.decrease.circle")
+        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        #endif
+        .help("Filter Locations")
     }
 }
 
@@ -360,14 +386,14 @@ struct LocationList: View {
 struct LocationRow: View {
     @EnvironmentObject var model: AppModel
     let code: String?
-    let count: Int
+    let countText: String
     let locked: Bool
 
     var body: some View {
         Button {
             Task { await model.connect(country: code) }
         } label: {
-            LocationLabel(code: code, count: count, locked: locked, current: model.isCurrent(country: code), expanded: nil)
+            LocationLabel(code: code, countText: countText, locked: locked, current: model.isCurrent(country: code), expanded: nil)
         }
         .buttonStyle(.plain)
         .disabled(locked || model.busy)
@@ -380,7 +406,7 @@ struct LocationRow: View {
 struct LocationLabel: View {
     @EnvironmentObject var model: AppModel
     let code: String?
-    let count: Int
+    let countText: String
     let locked: Bool
     let current: Bool
     let expanded: Bool?
@@ -390,8 +416,7 @@ struct LocationLabel: View {
             Text(code.map(Countries.flag) ?? "⚡️").font(.title2)
             VStack(alignment: .leading, spacing: 2) {
                 Text(code.map(Countries.name) ?? "Fastest Anywhere")
-                Text(locked ? "Unavailable in Your Plan" : "\(count) server\(count == 1 ? "" : "s")")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(countText).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if current && model.status.connected {
@@ -454,7 +479,7 @@ struct CountryServers: View {
                     ConnectionSettingsView()
                 } label: {
                     ChoiceLabel(title: "Best by Probe", symbol: "gauge.with.dots.needle.67percent",
-                                detail: "Set up a probe in Protocol and server first.", current: false)
+                                detail: "Set up a probe in Protocol and Servers first.", current: false)
                 }
                 .buttonStyle(.plain)
             }
@@ -468,7 +493,7 @@ struct CountryServers: View {
 
             ForEach(shown) { srv in
                 Divider()
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
                     Button {
                         Task { await model.connect(server: srv) }
                     } label: {
@@ -479,18 +504,12 @@ struct CountryServers: View {
                                   rate: model.rates[srv.name],
                                   pinged: !model.pinging.contains(srv.name),
                                   speed: model.speeds[srv.name],
-                                  testing: model.speedTesting == srv.name)
+                                  speedState: model.speedState(srv.name))
                     }
                     .buttonStyle(.plain)
                     .disabled(!srv.inPlan || !srv.online || model.busy)
-                    Button {
-                        Task { await model.speedTest(server: srv.name) }
-                    } label: {
-                        Image(systemName: "speedometer")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Test this server's speed (about 15 seconds, up to 35 MB)")
-                    .disabled(!srv.inPlan || !srv.online || model.speedTesting != nil)
+                    SpeedTestButton(server: srv)
+                        .padding(.top, 8)
                 }
             }
             if all.isEmpty {
@@ -533,8 +552,8 @@ struct ChoiceLabel: View {
     }
 }
 
-/// One server: name, features and city on the left; extra stats, ping and
-/// load on the right.
+/// One server: name, features and city on the left; stats, ping and load
+/// on the right, the load's percentage under its bar on the city's line.
 struct ServerRow: View {
     let server: ServerInfo
     let current: Bool
@@ -543,11 +562,11 @@ struct ServerRow: View {
     var rate: TransferRate?
     var pinged = true
     var speed: SpeedResult?
-    var testing = false
+    var speedState: SpeedState = .idle
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(server.name).font(.body.monospacedDigit())
                     ForEach(ServerFeature.of(server.features), id: \.self) { f in
@@ -561,11 +580,36 @@ struct ServerRow: View {
             }
             Spacer()
             ServerTrailing(server: server, current: current, ping: ping, pinging: !pinged,
-                           extras: ServerStats.extras(probe: probe, rate: rate, speed: speed, testing: testing))
+                           extras: ServerStats.extras(probe: probe, rate: rate, speed: speed, state: speedState))
         }
         .padding(.vertical, 6)
         .opacity(server.inPlan && server.online ? 1 : 0.5)
         .contentShape(Rectangle())
+    }
+}
+
+/// Starts a speed test, queues one, or cancels it.
+struct SpeedTestButton: View {
+    @EnvironmentObject var model: AppModel
+    let server: ServerInfo
+
+    var body: some View {
+        let state = model.speedState(server.name)
+        Button {
+            switch state {
+            case .idle: model.speedTest(server: server.name)
+            case .queued, .running: model.cancelSpeedTest(server: server.name)
+            }
+        } label: {
+            switch state {
+            case .idle: Image(systemName: "speedometer")
+            case .queued: Image(systemName: "clock")
+            case .running: Image(systemName: "stop.circle")
+            }
+        }
+        .buttonStyle(.borderless)
+        .help(state == .idle ? "Test Speed (about 15 seconds, up to 35 MB)" : state == .queued ? "Remove from Queue" : "Stop Speed Test")
+        .disabled(!server.inPlan || !server.online)
     }
 }
 

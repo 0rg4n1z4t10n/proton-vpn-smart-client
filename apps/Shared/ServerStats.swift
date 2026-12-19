@@ -24,8 +24,9 @@ enum ServerStats {
     }
 
     /// Extra stats shown only when there is something to show: the last
-    /// probe, live traffic, and a speed test.
-    static func extras(probe: ProbeLine?, rate: TransferRate?, speed: SpeedResult?, testing: Bool) -> [String] {
+    /// probe, live traffic, and the speed test (its result, or that it is
+    /// queued or running).
+    static func extras(probe: ProbeLine?, rate: TransferRate?, speed: SpeedResult?, state: SpeedState) -> [String] {
         var out: [String] = []
         if let pr = probe {
             if pr.ok, let ms = pr.latencyMs {
@@ -39,13 +40,18 @@ enum ServerStats {
         if let r = rate {
             out.append("Now ↓ \(Self.speed(r.down)) ↑ \(Self.speed(r.up))")
         }
-        if testing {
+        switch state {
+        case .running:
             out.append("Testing speed…")
-        } else if let t = speed {
-            if t.error != nil, (t.downBps ?? 0) == 0 {
-                out.append("Speed test failed")
-            } else {
-                out.append("Test ↓ \(Self.speed(t.downBps ?? 0)) ↑ \(Self.speed(t.upBps ?? 0))")
+        case .queued:
+            out.append("Speed test queued")
+        case .idle:
+            if let t = speed {
+                if t.error != nil, (t.downBps ?? 0) == 0 {
+                    out.append("Speed test failed")
+                } else {
+                    out.append("↓ \(Self.speed(t.downBps ?? 0)) ↑ \(Self.speed(t.upBps ?? 0))")
+                }
             }
         }
         return out
@@ -74,13 +80,19 @@ struct StatPill: View {
     }
 }
 
-/// A load bar with its percentage under it.
+/// Where a server stands in the speed test queue.
+enum SpeedState: Equatable {
+    case idle, queued, running
+}
+
+/// A load bar on the first line with its percentage under it, in the same
+/// size and color as a server's city.
 struct LoadMeter: View {
     let load: Int
-    var width: CGFloat = 40
+    var width: CGFloat = 44
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 3) {
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.secondary.opacity(0.2))
@@ -89,37 +101,44 @@ struct LoadMeter: View {
                 }
             }
             .frame(width: width, height: 4)
+            .frame(height: ServerTrailing.lineHeight)
             Text("\(load)%")
-                .font(.caption2.monospacedDigit())
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
+        .frame(width: width)
     }
 }
 
-/// The right side of a server row: extra stats, ping, then load (or why
-/// the server can't be used).
+/// The right side of a server row. Pills and the load bar share the first
+/// line (the server's name); the load percentage sits under its bar, on
+/// the city's line.
 struct ServerTrailing: View {
+    static let lineHeight: CGFloat = 20
+
     let server: ServerInfo
     let current: Bool
     var ping: Double?
     var pinging = false
     var extras: [String] = []
-    var meterWidth: CGFloat = 40
+    var meterWidth: CGFloat = 44
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(extras, id: \.self) { StatPill(text: $0, color: .teal) }
+        HStack(alignment: .top, spacing: 8) {
+            ForEach(extras, id: \.self) {
+                StatPill(text: $0, color: .teal).frame(height: Self.lineHeight)
+            }
             if !server.online {
-                Text("Offline").font(.caption).foregroundStyle(.secondary)
+                Text("Offline").font(.caption).foregroundStyle(.secondary).frame(height: Self.lineHeight)
             } else if !server.inPlan {
-                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                Image(systemName: "lock.fill").foregroundStyle(.secondary).frame(height: Self.lineHeight)
             } else {
                 let p = ServerStats.ping(ping, pinging: pinging)
-                StatPill(text: p.text, color: p.color)
+                StatPill(text: p.text, color: p.color).frame(height: Self.lineHeight)
                 LoadMeter(load: server.load, width: meterWidth)
             }
             if current {
-                Image(systemName: "checkmark").foregroundStyle(.green)
+                Image(systemName: "checkmark").foregroundStyle(.green).frame(height: Self.lineHeight)
             }
         }
     }

@@ -71,6 +71,9 @@ type Engine struct {
 	// defaultAppVersion is the identity sent when none is saved.
 	defaultAppVersion string
 	prober            Prober
+	// speedCancel stops the running speed test (nil when none runs).
+	speedMu     sync.Mutex
+	speedCancel context.CancelFunc
 
 	mu    sync.Mutex
 	st    state
