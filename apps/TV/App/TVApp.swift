@@ -169,6 +169,7 @@ struct TVSignInView: View {
     @State private var username = ""
     @State private var password = ""
     @State private var code = ""
+    @State private var appVersion = ""
 
     var body: some View {
         Form {
@@ -191,11 +192,20 @@ struct TVSignInView: View {
                     SecureField("Password", text: $password)
                         .textContentType(.password)
                     Button("Sign in") {
-                        Task { await model.signIn(username: username, password: password) }
+                        Task { await model.signIn(username: username, password: password, appVersion: appVersion) }
                     }
                     .disabled(username.isEmpty || password.isEmpty || model.busy)
                 } footer: {
                     Text("Your password goes straight to Proton's sign-in check and is never saved.")
+                }
+                Section {
+                    TextField("App identity sent to Proton", text: $appVersion, prompt: Text("Other"))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Advanced")
+                } footer: {
+                    Text("Proton checks which app is signing in. Leave this empty to send \"Other\". It is kept for later requests.")
                 }
             }
             if model.humanVerification != nil {
@@ -203,7 +213,7 @@ struct TVSignInView: View {
                     Text("Proton wants a human check that Apple TV can't show. Sign in to Proton on another device on this network, wait a few minutes, then try again here.")
                     Button("Try again") {
                         model.humanVerification = nil
-                        Task { await model.signIn(username: username, password: password) }
+                        Task { await model.signIn(username: username, password: password, appVersion: appVersion) }
                     }
                 }
             }
@@ -214,6 +224,9 @@ struct TVSignInView: View {
         }
         .onChange(of: model.status.signedIn) { _, signedIn in
             if signedIn { password = "" }
+        }
+        .onAppear {
+            if let v = model.status.appVersion, v != "Other" { appVersion = v }
         }
     }
 }

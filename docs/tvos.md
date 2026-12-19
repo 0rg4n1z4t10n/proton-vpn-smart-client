@@ -51,5 +51,7 @@ Extension capability you set up for iOS (see `signing.md`) cover tvOS too:
 - **Human verification.** Apple TV has no web view, so when Proton asks for
   its captcha during sign-in the app can't show it. Signing in to Proton on
   another device on the same network and trying again later usually helps.
+- **App identity.** Like on macOS and iOS, the sign-in screen's Advanced
+  section sets the app identity sent to Proton (blank sends "Other").
 - **Typing.** The Siri Remote keyboard is slow; an iPhone nearby offers to
   type for it.
