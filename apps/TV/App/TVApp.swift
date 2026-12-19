@@ -22,15 +22,31 @@ struct TVRootView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if model.status.signedIn {
-                    TVHomeView()
-                } else {
-                    TVSignInView()
+        Group {
+            if model.status.signedIn {
+                // Tabs along the top: the TV's version of the sidebar.
+                TabView {
+                    NavigationStack { TVHomeView() }
+                        .tabItem { Label("Connect", systemImage: "shield.lefthalf.filled") }
+                    NavigationStack { TVDomainSetsView() }
+                        .tabItem { Label("Domain Sets", systemImage: "point.3.connected.trianglepath.dotted") }
+                    NavigationStack { TVConnectionSettingsView() }
+                        .tabItem { Label("Protocol and Servers", systemImage: "slider.horizontal.3") }
+                    NavigationStack {
+                        List {
+                            NavigationLink { TVConfigTextView() } label: { Label("Configuration", systemImage: "doc.text") }
+                            NavigationLink { TVLogView() } label: { Label("Log", systemImage: "list.bullet.rectangle") }
+                            NavigationLink { TVAccountView() } label: { Label("Account", systemImage: "person.crop.circle") }
+                        }
+                        .navigationTitle("Settings")
+                    }
+                    .tabItem { Label("Settings", systemImage: "gearshape") }
+                }
+            } else {
+                NavigationStack {
+                    TVSignInView().navigationTitle("SmartVPN")
                 }
             }
-            .navigationTitle("SmartVPN")
         }
         .onAppear { model.startPolling() }
     }
@@ -117,7 +133,7 @@ struct TVSignInView: View {
     var body: some View {
         Form {
             if model.needs2FA {
-                Section("Two-factor code") {
+                Section("Two-Factor Code") {
                     TextField("6-digit code", text: $code)
                         .textContentType(.oneTimeCode)
                         .keyboardType(.numberPad)
@@ -134,7 +150,7 @@ struct TVSignInView: View {
                         .autocorrectionDisabled()
                     SecureField("Password", text: $password)
                         .textContentType(.password)
-                    Button("Sign in") {
+                    Button("Sign In") {
                         Task { await model.signIn(username: username, password: password, appVersion: appVersion) }
                     }
                     .disabled(username.isEmpty || password.isEmpty || model.busy)
@@ -152,7 +168,7 @@ struct TVSignInView: View {
             if model.humanVerification != nil {
                 Section {
                     Text("Proton wants a human check that Apple TV can't show. Sign in to Proton on another device on this network, wait a few minutes, then try again here.")
-                    Button("Try again") {
+                    Button("Try Again") {
                         model.humanVerification = nil
                         Task { await model.signIn(username: username, password: password, appVersion: appVersion) }
                     }

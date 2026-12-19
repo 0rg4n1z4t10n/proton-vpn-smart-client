@@ -11,17 +11,135 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
-                StatusHero(size: 168)
-                    .padding(.top, 12)
+            VStack(spacing: 16) {
+                StatusHeader()
                 RoutesSummary()
                 LocationList(search: $search)
-                MoreLinks()
             }
             .padding()
-            .frame(maxWidth: 640)
+            .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
         }
+        .navigationTitle("Connect")
+    }
+}
+
+/// The connection at the top of Connect: state, where traffic goes, one
+/// button to connect or disconnect, and live figures underneath.
+struct StatusHeader: View {
+    @EnvironmentObject var model: AppModel
+
+    private var state: HeroState {
+        if model.busy { return .working }
+        if model.status.connected {
+            let ready = model.status.paths?.contains { $0.server != nil } ?? false
+            return ready ? .protected : .working
+        }
+        return .unprotected
+    }
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(state.color)
+                        if state == .working {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: state.symbol)
+                                .font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 48, height: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.title).font(.title3.weight(.semibold))
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        Task { model.status.connected ? await model.disconnect() : await model.connect() }
+                    } label: {
+                        Text(model.status.connected ? "Disconnect" : "Connect")
+                            .frame(minWidth: 96)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(model.status.connected ? .red : .teal)
+                    .controlSize(.large)
+                    .disabled(model.busy)
+                }
+
+                if model.status.connected {
+                    Divider()
+                    HStack(spacing: 0) {
+                        Metric(title: "Time") {
+                            if let since = Dates.parse(model.status.since) {
+                                Text(since, style: .timer)
+                            } else {
+                                Text("—")
+                            }
+                        }
+                        Metric(title: "Down") { Text(Bytes.text(totals.rx)) }
+                        Metric(title: "Up") { Text(Bytes.text(totals.tx)) }
+                        if model.settings.portForwarding == true {
+                            Metric(title: "Port") { Text(model.status.forwardedPort.map { String($0) } ?? "…") }
+                        }
+                    }
+                    if model.settings.portForwarding == true, model.status.forwardedPort == nil, let e = model.status.portForwardError {
+                        Text(e).font(.caption).foregroundStyle(.orange)
+                    }
+                } else {
+                    Button {
+                        Task { await model.quickConnect() }
+                    } label: {
+                        Label("Quick Connect to the Fastest Server", systemImage: "bolt.fill")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(model.busy)
+                }
+
+                if let e = model.errorMessage {
+                    Text(e).font(.footnote).foregroundStyle(.red)
+                } else if let d = model.daemon?.lastError, !d.isEmpty {
+                    Text(d).font(.footnote).foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
+    private var subtitle: String {
+        let proto = VPNProtocol(rawValue: model.status.`protocol` ?? "")?.label ?? "WireGuard"
+        let tr = Transport(rawValue: model.status.transport ?? "")?.label ?? ""
+        if model.status.connected, let p = model.status.paths?.first(where: { $0.id.isEmpty }) ?? model.status.paths?.first {
+            if let server = p.server {
+                return "\(Countries.flag(p.country ?? "")) \(server) · \(proto) \(tr)"
+            }
+            return "Finding a server…"
+        }
+        return "Next: \(model.locationLabel(model.settings.defaultSelection)) · \(proto) \(tr)"
+    }
+
+    private var totals: (rx: UInt64, tx: UInt64) {
+        (model.status.paths ?? []).reduce((0, 0)) { ($0.0 + ($1.rxBytes ?? 0), $0.1 + ($1.txBytes ?? 0)) }
+    }
+}
+
+/// A small labeled figure in the status header.
+struct Metric<Value: View>: View {
+    let title: String
+    @ViewBuilder let value: () -> Value
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            value().font(.callout.monospacedDigit())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -93,7 +211,7 @@ struct StatusHero: View {
                 Button {
                     Task { await model.quickConnect() }
                 } label: {
-                    Label("Quick connect", systemImage: "bolt.fill")
+                    Label("Quick Connect", systemImage: "bolt.fill")
                         .frame(minWidth: compact ? 0 : 180)
                 }
                 .buttonStyle(.borderedProminent)
@@ -146,7 +264,7 @@ enum HeroState {
     var title: String {
         switch self {
         case .protected: return "Protected"
-        case .unprotected: return "Not protected"
+        case .unprotected: return "Not Protected"
         case .working: return "Connecting…"
         }
     }
@@ -161,7 +279,7 @@ struct RoutesSummary: View {
         if model.status.connected && !sets.isEmpty {
             Card {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Domain sets").font(.headline)
+                    Text("Domain Sets").font(.headline)
                     ForEach(sets) { PathRow(path: $0) }
                 }
             }
@@ -187,7 +305,7 @@ struct LocationList: View {
                         Task { await model.loadServers(refresh: true) }
                     } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless)
-                    .help("Refresh the server list")
+                    .help("Refresh Server List")
                 }
                 .padding(.bottom, 8)
                 TextField("Search countries", text: $search)
@@ -271,7 +389,7 @@ struct LocationLabel: View {
         HStack(spacing: 12) {
             Text(code.map(Countries.flag) ?? "⚡️").font(.title2)
             VStack(alignment: .leading, spacing: 2) {
-                Text(code.map(Countries.name) ?? "Fastest anywhere")
+                Text(code.map(Countries.name) ?? "Fastest Anywhere")
                 Text(locked ? "Unavailable in Your Plan" : "\(count) server\(count == 1 ? "" : "s")")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -325,7 +443,7 @@ struct CountryServers: View {
                 Button {
                     Task { await model.connect(selection: p) }
                 } label: {
-                    ChoiceLabel(title: "Best by probe", symbol: "gauge.with.dots.needle.67percent",
+                    ChoiceLabel(title: "Best by Probe", symbol: "gauge.with.dots.needle.67percent",
                                 detail: "Tries \(p.probe?.samplePercent ?? 50)% of the servers with your probe and keeps the best.",
                                 current: sel.mode == .probe && sel.country == code)
                 }
@@ -335,7 +453,7 @@ struct CountryServers: View {
                 NavigationLink {
                     ConnectionSettingsView()
                 } label: {
-                    ChoiceLabel(title: "Best by probe", symbol: "gauge.with.dots.needle.67percent",
+                    ChoiceLabel(title: "Best by Probe", symbol: "gauge.with.dots.needle.67percent",
                                 detail: "Set up a probe in Protocol and server first.", current: false)
                 }
                 .buttonStyle(.plain)
@@ -378,7 +496,7 @@ struct CountryServers: View {
             if all.isEmpty {
                 Text("No Servers Available in Your Plan").font(.caption).foregroundStyle(.secondary).padding(.vertical, 6)
             } else if all.count > shown.count {
-                Button("Show all \(all.count) servers") { showAll = true }
+                Button("Show All \(all.count) Servers") { showAll = true }
                     .buttonStyle(.borderless)
                     .padding(.vertical, 6)
             }
@@ -451,54 +569,16 @@ struct ServerRow: View {
     }
 }
 
-/// Settings, domain sets, the log and the account.
-struct MoreLinks: View {
-    var body: some View {
-        Card {
-            VStack(spacing: 0) {
-                link("Protocol and server", "slider.horizontal.3") { ConnectionSettingsView() }
-                Divider()
-                link("Domain sets", "point.3.connected.trianglepath.dotted") { DomainSetsView() }
-                Divider()
-                #if os(macOS)
-                link("Proxies", "arrow.triangle.branch") { ProxiesView() }
-                Divider()
-                #endif
-                link("Configuration as text", "curlybraces") { ConfigTextView() }
-                Divider()
-                link("Log", "doc.plaintext") { LogView() }
-                Divider()
-                link("Account", "person.crop.circle") { AccountView() }
-            }
-        }
-    }
-
-    private func link<D: View>(_ title: String, _ symbol: String, @ViewBuilder _ dest: () -> D) -> some View {
-        NavigationLink {
-            dest()
-        } label: {
-            HStack {
-                Label(title, systemImage: symbol)
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-            }
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 struct AccountView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         Form {
-            LabeledContent("Signed in as", value: model.status.username ?? "")
+            LabeledContent("Signed In As", value: model.status.username ?? "")
             LabeledContent("Plan", value: model.status.plan ?? "")
             LabeledContent("Engine", value: model.client.kindLabel)
-            LabeledContent("App identity sent to Proton", value: model.status.appVersion ?? "")
-            Button("Sign out", role: .destructive) { Task { await model.signOut() } }
+            LabeledContent("App Identity Sent to Proton", value: model.status.appVersion ?? "")
+            Button("Sign Out", role: .destructive) { Task { await model.signOut() } }
         }
         .formStyle(.grouped)
         .navigationTitle("Account")

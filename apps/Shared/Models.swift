@@ -9,7 +9,7 @@ enum SelectionMode: String, Codable, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .fastest: return "Fastest by Proton score"
-        case .probe: return "Best by probe"
+        case .probe: return "Best by Probe"
         case .manual: return "Pick a server"
         case .direct: return "No VPN"
         }

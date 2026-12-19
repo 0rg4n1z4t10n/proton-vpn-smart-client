@@ -70,7 +70,7 @@ struct MenuContent: View {
                 StatusHero(size: 84, compact: true)
                     .frame(maxWidth: .infinity)
                 Divider()
-                Text("Connect to").font(.caption).foregroundStyle(.secondary)
+                Text("Connect To").font(.caption).foregroundStyle(.secondary)
                 ScrollView {
                     VStack(spacing: 0) {
                         if !model.serversLoaded {

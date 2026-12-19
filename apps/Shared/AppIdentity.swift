@@ -67,7 +67,7 @@ struct AppIdentityPicker: View {
     }
 
     var body: some View {
-        Picker("App identity sent to Proton", selection: choice) {
+        Picker("App Identity Sent to Proton", selection: choice) {
             Text(defaultLabel).tag("")
             ForEach(AppIdentities.known.filter { $0.value != defaultValue }) { id in
                 Text(id.label).tag(id.value)

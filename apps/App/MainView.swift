@@ -4,17 +4,155 @@ struct MainView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if model.status.signedIn {
-                    HomeView()
-                } else {
-                    SignInView()
+        Group {
+            if model.status.signedIn {
+                AppShell()
+            } else {
+                NavigationStack {
+                    SignInView().navigationTitle("SmartVPN")
+                }
+            }
+        }
+        .onAppear { model.startPolling() }
+    }
+}
+
+/// The places the app has, in sidebar order.
+enum AppSection: String, CaseIterable, Identifiable, Hashable {
+    case connect, domainSets, proxies, connection, configuration, log, account
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .connect: return "Connect"
+        case .domainSets: return "Domain Sets"
+        case .proxies: return "Proxies"
+        case .connection: return "Protocol and Servers"
+        case .configuration: return "Configuration"
+        case .log: return "Log"
+        case .account: return "Account"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .connect: return "shield.lefthalf.filled"
+        case .domainSets: return "point.3.connected.trianglepath.dotted"
+        case .proxies: return "arrow.triangle.branch"
+        case .connection: return "slider.horizontal.3"
+        case .configuration: return "doc.text"
+        case .log: return "list.bullet.rectangle"
+        case .account: return "person.crop.circle"
+        }
+    }
+
+    /// Rules: where traffic goes. Proxies exist on macOS only.
+    static var rules: [AppSection] {
+        #if os(macOS)
+        return [.domainSets, .proxies]
+        #else
+        return [.domainSets]
+        #endif
+    }
+
+    static let settings: [AppSection] = [.connection, .configuration, .log, .account]
+
+    @ViewBuilder var destination: some View {
+        switch self {
+        case .connect: HomeView()
+        case .domainSets: DomainSetsView()
+        case .proxies:
+            #if os(macOS)
+            ProxiesView()
+            #else
+            EmptyView()
+            #endif
+        case .connection: ConnectionSettingsView()
+        case .configuration: ConfigTextView()
+        case .log: LogView()
+        case .account: AccountView()
+        }
+    }
+}
+
+/// Signed in: a sidebar on the Mac and on iPad, tabs on iPhone.
+struct AppShell: View {
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    var body: some View {
+        #if os(iOS)
+        if sizeClass == .compact {
+            CompactShell()
+        } else {
+            SidebarShell()
+        }
+        #else
+        SidebarShell()
+        #endif
+    }
+}
+
+struct SidebarShell: View {
+    @EnvironmentObject var model: AppModel
+    @State private var selection: AppSection? = .connect
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                NavigationLink(value: AppSection.connect) {
+                    HStack {
+                        Label(AppSection.connect.title, systemImage: AppSection.connect.symbol)
+                        Spacer()
+                        Circle()
+                            .fill(model.status.connected ? Color.green : Color.secondary.opacity(0.4))
+                            .frame(width: 8, height: 8)
+                    }
+                }
+                Section("Rules") {
+                    ForEach(AppSection.rules) { s in
+                        NavigationLink(value: s) { Label(s.title, systemImage: s.symbol) }
+                    }
+                }
+                Section("Settings") {
+                    ForEach(AppSection.settings) { s in
+                        NavigationLink(value: s) { Label(s.title, systemImage: s.symbol) }
+                    }
                 }
             }
             .navigationTitle("SmartVPN")
+            #if os(macOS)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
+            #endif
+        } detail: {
+            NavigationStack {
+                (selection ?? .connect).destination
+            }
+            .id(selection)
         }
-        .onAppear { model.startPolling() }
+    }
+}
+
+/// iPhone: Connect, Domain Sets and Settings as tabs.
+struct CompactShell: View {
+    var body: some View {
+        TabView {
+            NavigationStack { HomeView() }
+                .tabItem { Label("Connect", systemImage: AppSection.connect.symbol) }
+            NavigationStack { DomainSetsView() }
+                .tabItem { Label("Domain Sets", systemImage: AppSection.domainSets.symbol) }
+            NavigationStack {
+                List {
+                    ForEach(AppSection.settings) { s in
+                        NavigationLink { s.destination } label: { Label(s.title, systemImage: s.symbol) }
+                    }
+                }
+                .navigationTitle("Settings")
+            }
+            .tabItem { Label("Settings", systemImage: "gearshape") }
+        }
     }
 }
 

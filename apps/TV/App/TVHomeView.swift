@@ -19,7 +19,7 @@ struct TVHomeView: View {
             List {
                 let sets = (model.status.paths ?? []).filter { !$0.id.isEmpty }
                 if model.status.connected && !sets.isEmpty {
-                    Section("Domain sets") {
+                    Section("Domain Sets") {
                         ForEach(sets) { TVPathRow(path: $0) }
                     }
                 }
@@ -47,15 +47,8 @@ struct TVHomeView: View {
                     Button {
                         Task { await model.loadServers(refresh: true) }
                     } label: {
-                        Label("Refresh the server list", systemImage: "arrow.clockwise")
+                        Label("Refresh Server List", systemImage: "arrow.clockwise")
                     }
-                }
-                Section("More") {
-                    NavigationLink { TVConnectionSettingsView() } label: { Label("Protocol and server", systemImage: "slider.horizontal.3") }
-                    NavigationLink { TVDomainSetsView() } label: { Label("Domain sets", systemImage: "point.3.connected.trianglepath.dotted") }
-                    NavigationLink { TVConfigTextView() } label: { Label("Configuration as text", systemImage: "curlybraces") }
-                    NavigationLink { TVLogView() } label: { Label("Log", systemImage: "doc.plaintext") }
-                    NavigationLink { TVAccountView() } label: { Label("Account", systemImage: "person.crop.circle") }
                 }
             }
         }
@@ -130,7 +123,7 @@ struct TVStatusHero: View {
                 Button {
                     Task { await model.quickConnect() }
                 } label: {
-                    Label("Quick connect", systemImage: "bolt.fill").frame(minWidth: 320)
+                    Label("Quick Connect", systemImage: "bolt.fill").frame(minWidth: 320)
                 }
                 .disabled(model.busy)
             }
@@ -177,7 +170,7 @@ struct TVLocationRow: View {
             HStack(spacing: 20) {
                 Text(code.map(Countries.flag) ?? "⚡️").font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(code.map(Countries.name) ?? "Fastest anywhere")
+                    Text(code.map(Countries.name) ?? "Fastest Anywhere")
                     Text(locked ? "Unavailable in Your Plan" : "\(count) server\(count == 1 ? "" : "s")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -200,15 +193,15 @@ struct TVAccountView: View {
 
     var body: some View {
         List {
-            TVInfoRow(label: "Signed in as", value: model.status.username ?? "")
+            TVInfoRow(label: "Signed In As", value: model.status.username ?? "")
             TVInfoRow(label: "Plan", value: model.status.plan ?? "")
             TVInfoRow(label: "Engine", value: model.client.kindLabel)
-            TVInfoRow(label: "App identity sent to Proton", value: model.status.appVersion ?? "")
-            Button("Sign out", role: .destructive) { confirmSignOut = true }
+            TVInfoRow(label: "App Identity Sent to Proton", value: model.status.appVersion ?? "")
+            Button("Sign Out", role: .destructive) { confirmSignOut = true }
         }
         .navigationTitle("Account")
         .confirmationDialog("Sign out of Proton?", isPresented: $confirmSignOut) {
-            Button("Sign out", role: .destructive) { Task { await model.signOut() } }
+            Button("Sign Out", role: .destructive) { Task { await model.signOut() } }
         }
     }
 }
@@ -228,7 +221,7 @@ struct TVConfigTextView: View {
                 TextField("Paste a configuration to replace this one", text: $replacement)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                Button("Save the pasted configuration") { Task { await save() } }
+                Button("Save Pasted Configuration") { Task { await save() } }
                     .disabled(replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
                 if let e = model.errorMessage {
                     Text(e).foregroundStyle(.red)
@@ -238,7 +231,7 @@ struct TVConfigTextView: View {
             } footer: {
                 Text("SmartVPN checks the text before saving it, so a typo shows as an error and nothing changes.")
             }
-            Section("Current configuration") {
+            Section("Current Configuration") {
                 ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
                     Text(String(line))
                         .font(.system(.caption, design: .monospaced))
@@ -282,7 +275,7 @@ enum TVHeroState {
     var title: String {
         switch self {
         case .protected: return "Protected"
-        case .unprotected: return "Not protected"
+        case .unprotected: return "Not Protected"
         case .working: return "Connecting…"
         }
     }
@@ -350,7 +343,7 @@ struct TVCountryServers: View {
                 Button {
                     Task { await model.connect(selection: p) }
                 } label: {
-                    TVChoiceLabel(title: "Best by probe (\(p.probe?.samplePercent ?? 50)% of servers)", symbol: "gauge.with.dots.needle.67percent",
+                    TVChoiceLabel(title: "Best by Probe (\(p.probe?.samplePercent ?? 50)% of servers)", symbol: "gauge.with.dots.needle.67percent",
                                   current: sel.mode == .probe && sel.country == code)
                 }
                 .disabled(model.busy)
@@ -390,13 +383,13 @@ struct TVCountryServers: View {
                     Button {
                         Task { await model.speedTest(server: srv.name) }
                     } label: {
-                        Label("Test speed", systemImage: "speedometer")
+                        Label("Test Speed", systemImage: "speedometer")
                     }
                     .disabled(model.speedTesting != nil)
                 }
             }
             if all.count > shown.count {
-                Button("Show all \(all.count) servers") { showAll = true }
+                Button("Show All \(all.count) Servers") { showAll = true }
                     .padding(.leading, 40)
             }
         }

@@ -12,7 +12,7 @@ struct SignInView: View {
     var body: some View {
         Form {
             if model.needs2FA {
-                Section("Two-factor code") {
+                Section("Two-Factor Code") {
                     TextField("6-digit code", text: $code)
                         .textContentType(.oneTimeCode)
                     Button("Verify") {
@@ -30,7 +30,7 @@ struct SignInView: View {
                         #endif
                     SecureField("Password", text: $password)
                         .textContentType(.password)
-                    Button("Sign in") {
+                    Button("Sign In") {
                         Task { await model.signIn(username: username, password: password, appVersion: appVersion) }
                     }
                     .disabled(username.isEmpty || password.isEmpty || model.busy)

@@ -26,24 +26,24 @@ struct ConnectionSettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 TextField("Port (blank for Proton's default)", text: $portText)
-                Toggle("Carry IPv6 (otherwise it's blocked)", isOn: Binding(get: { draft.allowIPv6 ?? false }, set: { draft.allowIPv6 = $0 }))
+                Toggle("Carry IPv6 Instead of Blocking It", isOn: Binding(get: { draft.allowIPv6 ?? false }, set: { draft.allowIPv6 = $0 }))
                 Picker("NetShield", selection: Binding(get: { draft.netShieldLevel ?? 0 }, set: { draft.netShieldLevel = $0 })) {
                     Text("Off").tag(0)
                     Text("Block malware").tag(1)
                     Text("Block malware, ads and trackers").tag(2)
                 }
             }
-            Section("Proton features") {
+            Section("Proton Features") {
                 Toggle("VPN Accelerator", isOn: Binding(get: { draft.vpnAccelerator ?? true }, set: { draft.vpnAccelerator = $0 }))
                 Text("Proton's speed-up for distant servers and busy networks. On by default.")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("Port forwarding (NAT-PMP)", isOn: Binding(get: { draft.portForwarding ?? false }, set: { draft.portForwarding = $0 }))
+                Toggle("Port Forwarding (NAT-PMP)", isOn: Binding(get: { draft.portForwarding ?? false }, set: { draft.portForwarding = $0 }))
                 Text(model.status.plan == "free"
                      ? "Needs a paid Proton plan; your plan is free, so Proton won't forward a port."
                      : "Opens a port on the VPN server for this device, shown on the home screen. The default route then uses P2P servers only.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Everything else goes to") {
+            Section("Everything Else Goes To") {
                 SelectionEditor(selection: $draft.defaultSelection,
                                 directNote: "Only your domain sets use the VPN. Everything else goes straight to your network, and only the sets' names are looked up through the tunnel.")
             }
@@ -57,7 +57,7 @@ struct ConnectionSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Connection")
+        .navigationTitle("Protocol and Servers")
         .onAppear {
             draft = model.settings
             portText = model.settings.port.map(String.init) ?? ""
@@ -110,7 +110,7 @@ struct SelectionEditor: View {
                 }
             }
         }
-        Toggle("Secure Core servers", isOn: Binding(get: { selection.secureCore ?? false }, set: { selection.secureCore = $0 ? true : nil }))
+        Toggle("Secure Core Servers", isOn: Binding(get: { selection.secureCore ?? false }, set: { selection.secureCore = $0 ? true : nil }))
         if selection.mode == .probe {
             ProbeEditor(probe: Binding(get: { selection.probe ?? ProbeSpec() }, set: { selection.probe = $0 }))
             Button(probing ? "Probing…" : "Run probe now") {
@@ -196,7 +196,7 @@ struct DomainSetsView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Domain sets")
+        .navigationTitle("Domain Sets")
     }
 }
 
@@ -223,18 +223,18 @@ struct DomainSetEditor: View {
                 TextField("Name", text: $draft.name)
                 Toggle("On", isOn: $draft.enabled)
             }
-            Section("Address rules, one per line") {
+            Section("Address Rules, One per Line") {
                 TextEditor(text: $cidrsText)
                     .frame(minHeight: 50)
                 Text("IP addresses or ranges such as 203.0.113.0/24. Traffic to them follows this set whatever name it came from.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Domains, one per line") {
+            Section("Domains, One per Line") {
                 TextEditor(text: $domainsText)
                     .frame(minHeight: 100)
                     .font(.system(.body, design: .monospaced))
             }
-            Section("Route through") {
+            Section("Route Through") {
                 SelectionEditor(selection: $draft.selection)
             }
             Section {
@@ -247,7 +247,7 @@ struct DomainSetEditor: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle(isNew ? "New domain set" : draft.name)
+        .navigationTitle(isNew ? "New Domain Set" : draft.name)
     }
 
     private var cidrs: [String] {

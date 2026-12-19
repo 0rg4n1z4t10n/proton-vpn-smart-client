@@ -52,7 +52,7 @@ struct TVConnectionSettingsView: View {
                 .pickerStyle(.navigationLink)
                 TextField("Port (blank for Proton's default)", text: $portText)
                     .keyboardType(.numberPad)
-                Toggle("Carry IPv6 (otherwise it's blocked)", isOn: Binding(get: { draft.allowIPv6 ?? false }, set: { draft.allowIPv6 = $0 }))
+                Toggle("Carry IPv6 Instead of Blocking It", isOn: Binding(get: { draft.allowIPv6 ?? false }, set: { draft.allowIPv6 = $0 }))
                 Picker("NetShield", selection: Binding(get: { draft.netShieldLevel ?? 0 }, set: { draft.netShieldLevel = $0 })) {
                     Text("Off").tag(0)
                     Text("Block malware").tag(1)
@@ -60,16 +60,16 @@ struct TVConnectionSettingsView: View {
                 }
                 .pickerStyle(.navigationLink)
             }
-            Section("Proton features") {
+            Section("Proton Features") {
                 Toggle("VPN Accelerator", isOn: Binding(get: { draft.vpnAccelerator ?? true }, set: { draft.vpnAccelerator = $0 }))
-                Toggle("Port forwarding (NAT-PMP)", isOn: Binding(get: { draft.portForwarding ?? false }, set: { draft.portForwarding = $0 }))
+                Toggle("Port Forwarding (NAT-PMP)", isOn: Binding(get: { draft.portForwarding ?? false }, set: { draft.portForwarding = $0 }))
                 Text(model.status.plan == "free"
                      ? "VPN Accelerator is Proton's speed-up for distant servers and busy networks. Port forwarding needs a paid Proton plan; your plan is free, so Proton won't forward a port."
                      : "VPN Accelerator is Proton's speed-up for distant servers and busy networks. Port forwarding opens a port on the VPN server for this Apple TV, shown on the home screen; the default route then uses P2P servers only.")
                     .font(.callout).foregroundStyle(.secondary)
                     .focusable()
             }
-            Section("Everything else goes to") {
+            Section("Everything Else Goes To") {
                 TVSelectionEditor(selection: $draft.defaultSelection,
                                   directNote: "Only your domain sets use the VPN. Everything else goes straight to your network, and only the sets' names are looked up through the tunnel.")
             }
@@ -82,7 +82,7 @@ struct TVConnectionSettingsView: View {
                 if let e = model.errorMessage { Text(e).foregroundStyle(.red) }
             }
         }
-        .navigationTitle("Connection")
+        .navigationTitle("Protocol and Servers")
         .onAppear {
             draft = model.settings
             portText = model.settings.port.map(String.init) ?? ""
@@ -137,7 +137,7 @@ struct TVSelectionEditor: View {
                 .pickerStyle(.navigationLink)
             }
         }
-        Toggle("Secure Core servers", isOn: Binding(get: { selection.secureCore ?? false }, set: { selection.secureCore = $0 ? true : nil }))
+        Toggle("Secure Core Servers", isOn: Binding(get: { selection.secureCore ?? false }, set: { selection.secureCore = $0 ? true : nil }))
         if selection.mode == .probe {
             TVProbeEditor(probe: Binding(get: { selection.probe ?? ProbeSpec() }, set: { selection.probe = $0 }))
             Button(probing ? "Probing…" : "Run probe now") {
@@ -228,7 +228,7 @@ struct TVDomainSetsView: View {
                 Text("Names in a set, and their subdomains, resolve through the set's server, or outside the VPN when the set is set to No VPN, and connections to the addresses they resolve to go the same way. Everything else uses the default route. Apps that use their own encrypted DNS bypass this.")
             }
         }
-        .navigationTitle("Domain sets")
+        .navigationTitle("Domain Sets")
     }
 }
 
@@ -278,19 +278,19 @@ struct TVDomainSetEditor: View {
             } footer: {
                 Text("Traffic to these addresses follows this set whatever name it came from.")
             }
-            Section("Route through") {
+            Section("Route Through") {
                 TVSelectionEditor(selection: $draft.selection)
             }
             Section {
                 Button("Save") { save() }
                     .disabled(draft.name.isEmpty || (draft.domains.isEmpty && (draft.cidrs ?? []).isEmpty && newDomain.isEmpty && newCIDR.isEmpty))
                 if !isNew {
-                    Button("Delete this set", role: .destructive) { delete() }
+                    Button("Delete This Set", role: .destructive) { delete() }
                 }
                 if let e = model.errorMessage { Text(e).foregroundStyle(.red) }
             }
         }
-        .navigationTitle(isNew ? "New domain set" : draft.name)
+        .navigationTitle(isNew ? "New Domain Set" : draft.name)
         .confirmationDialog("Remove \(removing ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) {
                 if let r = removing { draft.domains.removeAll { $0 == r } }

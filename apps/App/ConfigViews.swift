@@ -103,7 +103,7 @@ struct ProxiesView: View {
                               prompt: Text(p.type == "http" ? "127.0.0.1:8080" : "127.0.0.1:1080"))
                     TextField("Username", text: Binding(get: { p.username ?? "" }, set: { p.username = $0.isEmpty ? nil : $0 }))
                     SecureField("Password", text: Binding(get: { p.password ?? "" }, set: { p.password = $0.isEmpty ? nil : $0 }))
-                    Picker("Send through", selection: Binding(get: { p.via ?? "" }, set: { p.via = $0.isEmpty ? nil : $0 })) {
+                    Picker("Send Through", selection: Binding(get: { p.via ?? "" }, set: { p.via = $0.isEmpty ? nil : $0 })) {
                         Text("Follow the rules").tag("")
                         Text("Default route").tag("default")
                         ForEach(model.settings.domainSets ?? []) { Text($0.name).tag($0.id) }
@@ -116,8 +116,8 @@ struct ProxiesView: View {
                 }
             }
             Section {
-                Button("Add SOCKS5 proxy") { add("socks5") }
-                Button("Add HTTP proxy") { add("http") }
+                Button("Add SOCKS5 Proxy") { add("socks5") }
+                Button("Add HTTP Proxy") { add("http") }
                 Button("Save") {
                     var s = model.settings
                     s.proxies = draft.isEmpty ? nil : draft
