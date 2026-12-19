@@ -60,6 +60,15 @@ struct TVConnectionSettingsView: View {
                 }
                 .pickerStyle(.navigationLink)
             }
+            Section("Proton features") {
+                Toggle("VPN Accelerator", isOn: Binding(get: { draft.vpnAccelerator ?? true }, set: { draft.vpnAccelerator = $0 }))
+                Toggle("Port forwarding (NAT-PMP)", isOn: Binding(get: { draft.portForwarding ?? false }, set: { draft.portForwarding = $0 }))
+                Text(model.status.plan == "free"
+                     ? "VPN Accelerator is Proton's speed-up for distant servers and busy networks. Port forwarding needs a paid Proton plan; your plan is free, so Proton won't forward a port."
+                     : "VPN Accelerator is Proton's speed-up for distant servers and busy networks. Port forwarding opens a port on the VPN server for this Apple TV, shown on the home screen; the default route then uses P2P servers only.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .focusable()
+            }
             Section("Everything else goes to") {
                 TVSelectionEditor(selection: $draft.defaultSelection,
                                   directNote: "Only your domain sets use the VPN. Everything else goes straight to your network, and only the sets' names are looked up through the tunnel.")
@@ -229,7 +238,9 @@ struct TVDomainSetEditor: View {
     let original: DomainSet
     @State private var draft: DomainSet
     @State private var newDomain = ""
+    @State private var newCIDR = ""
     @State private var removing: String?
+    @State private var removingCIDR: String?
 
     init(original: DomainSet) {
         self.original = original
@@ -254,12 +265,25 @@ struct TVDomainSetEditor: View {
                     .keyboardType(.URL)
                     .onSubmit(addDomains)
             }
+            Section {
+                ForEach(draft.cidrs ?? [], id: \.self) { c in
+                    Button(c) { removingCIDR = c }
+                }
+                TextField("Add an address or range, like 203.0.113.0/24", text: $newCIDR)
+                    .autocorrectionDisabled()
+                    .keyboardType(.numbersAndPunctuation)
+                    .onSubmit(addCIDRs)
+            } header: {
+                Text("Address rules")
+            } footer: {
+                Text("Traffic to these addresses follows this set whatever name it came from.")
+            }
             Section("Route through") {
                 TVSelectionEditor(selection: $draft.selection)
             }
             Section {
                 Button("Save") { save() }
-                    .disabled(draft.name.isEmpty || draft.domains.isEmpty)
+                    .disabled(draft.name.isEmpty || (draft.domains.isEmpty && (draft.cidrs ?? []).isEmpty && newDomain.isEmpty && newCIDR.isEmpty))
                 if !isNew {
                     Button("Delete this set", role: .destructive) { delete() }
                 }
@@ -273,6 +297,15 @@ struct TVDomainSetEditor: View {
                 removing = nil
             }
         }
+        .confirmationDialog("Remove \(removingCIDR ?? "")?", isPresented: Binding(get: { removingCIDR != nil }, set: { if !$0 { removingCIDR = nil } })) {
+            Button("Remove", role: .destructive) {
+                if let r = removingCIDR {
+                    let left = (draft.cidrs ?? []).filter { $0 != r }
+                    draft.cidrs = left.isEmpty ? nil : left
+                }
+                removingCIDR = nil
+            }
+        }
     }
 
     /// Adds what was typed; several names separated by spaces or commas work too.
@@ -284,8 +317,18 @@ struct TVDomainSetEditor: View {
         newDomain = ""
     }
 
+    /// Adds the typed addresses or ranges; the engine checks them on save.
+    private func addCIDRs() {
+        let items = newCIDR.split(whereSeparator: { $0 == "," || $0 == " " || $0.isNewline })
+            .map(String.init)
+            .filter { !$0.isEmpty && !(draft.cidrs ?? []).contains($0) }
+        if !items.isEmpty { draft.cidrs = (draft.cidrs ?? []) + items }
+        newCIDR = ""
+    }
+
     private func save() {
         addDomains()
+        addCIDRs()
         var s = model.settings
         var sets = s.domainSets ?? []
         if let i = sets.firstIndex(where: { $0.id == draft.id }) {

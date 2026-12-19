@@ -36,71 +36,7 @@ struct TVRootView: View {
     }
 }
 
-// MARK: - Home
-
-struct TVHomeView: View {
-    @EnvironmentObject var model: AppModel
-    @State private var confirmSignOut = false
-
-    var body: some View {
-        List {
-            Section {
-                TVConnectionHeader()
-            }
-            if let paths = model.status.paths, !paths.isEmpty {
-                Section("Routes") {
-                    ForEach(paths) { TVPathRow(path: $0) }
-                }
-            }
-            Section("Settings") {
-                NavigationLink("Protocol, transport and server") { TVConnectionSettingsView() }
-                NavigationLink("Domain sets") { TVDomainSetsView() }
-                NavigationLink("Log") { TVLogView() }
-            }
-            Section("Account") {
-                TVInfoRow(label: "Signed in as", value: model.status.username ?? "")
-                TVInfoRow(label: "Plan", value: model.status.plan ?? "")
-                Button("Sign out", role: .destructive) { confirmSignOut = true }
-            }
-        }
-        .confirmationDialog("Sign out of Proton?", isPresented: $confirmSignOut) {
-            Button("Sign out", role: .destructive) { Task { await model.signOut() } }
-        }
-    }
-}
-
-struct TVConnectionHeader: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 24) {
-                Image(systemName: model.status.connected ? "lock.shield.fill" : "shield.slash")
-                    .font(.system(size: 60))
-                    .foregroundStyle(model.status.connected ? .green : .secondary)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(model.status.connected ? "Connected" : "Not connected").font(.title2.bold())
-                    if let p = model.status.paths?.first, let server = p.server {
-                        Text("\(Countries.flag(p.country ?? "")) \(server) over \(model.status.transport?.uppercased() ?? "")")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                if model.busy { ProgressView() }
-            }
-            Button {
-                Task { model.status.connected ? await model.disconnect() : await model.connect() }
-            } label: {
-                Text(model.status.connected ? "Disconnect" : "Connect").frame(minWidth: 320)
-            }
-            .disabled(model.busy)
-            if let e = model.errorMessage {
-                Text(e).font(.callout).foregroundStyle(.red)
-            }
-        }
-        .padding(.vertical, 8)
-    }
-}
+// MARK: - Shared rows
 
 /// A read-only row that can take focus, so the remote can scroll to it.
 struct TVInfoRow: View {

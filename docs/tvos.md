@@ -1,8 +1,10 @@
 # SmartVPN on Apple TV
 
 The tvOS app has the same features as the macOS and iOS app (protocol,
-transport, port and server pickers, probe-based server choice, domain sets)
-on top of the same Go engine and packet tunnel. Only the views differ, in
+transport, port and server pickers, probe-based server choice, domain sets
+with address rules, "No VPN" for everything else, VPN Accelerator, port
+forwarding, configuration as text) on top of the same Go engine and packet
+tunnel. Local proxies are macOS only. Only the views differ, in
 `apps/TV/App`, laid out for the Siri Remote: numbers are picked from lists
 and domains are added one at a time.
 
@@ -54,5 +56,8 @@ Extension capability you set up for iOS (see `signing.md`) cover tvOS too:
 - **App identity.** Like on macOS and iOS, the sign-in screen's Advanced
   section sets the app identity sent to Proton. Left blank, the Apple TV
   sends the iOS app's identity, because the engine is built for iOS.
+- **Configuration as text.** Shown read-only; a new configuration can be
+  pasted into one field (from an iPhone's keyboard). There's no file import
+  or export, since tvOS has no files.
 - **Typing.** The Siri Remote keyboard is slow; an iPhone nearby offers to
   type for it.
