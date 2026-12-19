@@ -84,7 +84,7 @@ func (g *certGate) record(now time.Time, err error) {
 
 // requestCert asks Proton for a certificate when the gate allows it. A
 // short wait is slept through; a longer one returns ErrCertRateLimited.
-func (e *Engine) requestCert(ctx context.Context, k *proton.KeyPair, name string, netShield int) (*proton.Certificate, error) {
+func (e *Engine) requestCert(ctx context.Context, k *proton.KeyPair, name string, f proton.CertificateFeatures) (*proton.Certificate, error) {
 	e.mu.Lock()
 	d := e.st.CertGate.wait(time.Now())
 	e.mu.Unlock()
@@ -98,8 +98,7 @@ func (e *Engine) requestCert(ctx context.Context, k *proton.KeyPair, name string
 		case <-time.After(d):
 		}
 	}
-	lvl := netShield
-	c, err := e.api.RequestCertificate(ctx, k, name, 7*24*60, &proton.CertificateFeatures{NetShieldLevel: &lvl})
+	c, err := e.api.RequestCertificate(ctx, k, name, 7*24*60, &f)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

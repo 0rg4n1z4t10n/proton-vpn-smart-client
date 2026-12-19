@@ -32,6 +32,8 @@ type Request struct {
 	Settings *Settings `json:"settings,omitempty"`
 	// probe
 	Selection *Selection `json:"selection,omitempty"`
+	// importConfig: the configuration as exportConfig writes it.
+	Config string `json:"config,omitempty"`
 }
 
 // Response is the reply. Error is empty on success.
@@ -45,6 +47,8 @@ type Response struct {
 	Servers           []ServerInfo       `json:"servers,omitempty"`
 	Probe             []ProbeLine        `json:"probe,omitempty"`
 	Logs              []string           `json:"logs,omitempty"`
+	// Config is the whole configuration as text (exportConfig, importConfig).
+	Config string `json:"config,omitempty"`
 }
 
 // HumanVerification asks the app to show Proton's verification page and
@@ -144,6 +148,23 @@ func (e *Engine) Handle(ctx context.Context, r Request) Response {
 	case "getSettings":
 		s := e.Settings()
 		resp.Settings = &s
+	case "exportConfig":
+		resp.Config = ExportConfig(e.Settings())
+	case "importConfig":
+		s, err := ImportConfig(r.Config)
+		if err != nil {
+			return fail(err)
+		}
+		if err := e.SetSettings(ctx, s); err != nil {
+			if errors.Is(err, ErrReconnectNeeded) {
+				resp.ReconnectNeeded = true
+			} else {
+				return fail(err)
+			}
+		}
+		cur := e.Settings()
+		resp.Settings = &cur
+		resp.Config = ExportConfig(cur)
 	case "setSettings":
 		if r.Settings == nil {
 			return fail(errors.New("settings missing"))

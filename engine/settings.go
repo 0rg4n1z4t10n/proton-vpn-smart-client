@@ -6,8 +6,10 @@ package engine
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 
+	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
 )
 
@@ -113,11 +115,40 @@ func (s Selection) Validate() error {
 // DomainSet routes the listed domains (and their subdomains) through its
 // own server.
 type DomainSet struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Domains   []string  `json:"domains"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Domains []string `json:"domains"`
+	// CIDRs are address rules ("203.0.113.0/24", "2001:db8::/32" or a
+	// single address): traffic to them follows the set whatever name it
+	// came from, and before any domain rule.
+	CIDRs     []string  `json:"cidrs,omitempty"`
 	Selection Selection `json:"selection"`
 	Enabled   bool      `json:"enabled"`
+}
+
+// prefixes parses the set's address rules.
+func (d DomainSet) prefixes() ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, c := range d.CIDRs {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		if !strings.Contains(c, "/") {
+			a, err := netip.ParseAddr(c)
+			if err != nil {
+				return nil, fmt.Errorf("address rule %q: %w", c, err)
+			}
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+			continue
+		}
+		p, err := netip.ParsePrefix(c)
+		if err != nil {
+			return nil, fmt.Errorf("address rule %q: %w", c, err)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
 }
 
 // Settings is everything the user configures.
@@ -133,6 +164,27 @@ type Settings struct {
 	AllowIPv6 bool `json:"allowIPv6,omitempty"`
 	// NetShieldLevel 0 off, 1 malware, 2 malware+ads+trackers.
 	NetShieldLevel int `json:"netShieldLevel,omitempty"`
+	// VPNAccelerator is Proton's VPN Accelerator; nil means on, Proton's
+	// default.
+	VPNAccelerator *bool `json:"vpnAccelerator,omitempty"`
+	// PortForwarding asks Proton for a forwarded port with NAT-PMP. It needs
+	// a paid plan and a P2P server; with it on, the default route only uses
+	// P2P servers.
+	PortForwarding bool `json:"portForwarding,omitempty"`
+}
+
+// accelerator reports whether VPN Accelerator is on.
+func (s Settings) accelerator() bool { return s.VPNAccelerator == nil || *s.VPNAccelerator }
+
+// certFeatures are the features the connection's certificate carries.
+func (s Settings) certFeatures() proton.CertificateFeatures {
+	ns, acc, pf := s.NetShieldLevel, s.accelerator(), s.PortForwarding
+	return proton.CertificateFeatures{NetShieldLevel: &ns, SplitTCP: &acc, PortForwarding: &pf}
+}
+
+// featureKey changes whenever the certificate needs other features.
+func (s Settings) featureKey() string {
+	return fmt.Sprintf("ns=%d acc=%t pf=%t", s.NetShieldLevel, s.accelerator(), s.PortForwarding)
 }
 
 // DefaultSettings returns a working starting point.
@@ -170,8 +222,11 @@ func (s Settings) Validate() error {
 		if !d.Enabled {
 			continue
 		}
-		if len(d.Domains) == 0 {
-			return fmt.Errorf("domain set %q has no domains", d.Name)
+		if len(d.Domains) == 0 && len(d.CIDRs) == 0 {
+			return fmt.Errorf("domain set %q has no domains or address rules", d.Name)
+		}
+		if _, err := d.prefixes(); err != nil {
+			return fmt.Errorf("domain set %q: %w", d.Name, err)
 		}
 		if err := d.Selection.Validate(); err != nil {
 			return fmt.Errorf("domain set %q: %w", d.Name, err)
@@ -282,11 +337,29 @@ type NetworkPlan struct {
 	// tunnel, and only TunnelDomains are resolved there.
 	FullTunnel    bool     `json:"fullTunnel"`
 	TunnelDomains []string `json:"tunnelDomains,omitempty"`
+	// BypassRoutes (full tunnel) go around the tunnel, and TunnelRoutes
+	// (otherwise) into it: the address rules of the sets that differ from
+	// the default.
+	BypassRoutes []string `json:"bypassRoutes,omitempty"`
+	TunnelRoutes []string `json:"tunnelRoutes,omitempty"`
 }
 
 // Plan returns how hosts route traffic for these settings.
 func (s Settings) Plan() NetworkPlan {
 	p := NetworkPlan{FullTunnel: s.Default.Mode != ModeDirect}
+	for _, d := range s.DomainSets {
+		if !d.Enabled || (d.Selection.Mode == ModeDirect) != p.FullTunnel {
+			continue
+		}
+		ps, _ := d.prefixes()
+		for _, pr := range ps {
+			if p.FullTunnel {
+				p.BypassRoutes = append(p.BypassRoutes, pr.String())
+			} else {
+				p.TunnelRoutes = append(p.TunnelRoutes, pr.String())
+			}
+		}
+	}
 	if p.FullTunnel {
 		return p
 	}
@@ -306,5 +379,6 @@ func (s Settings) Plan() NetworkPlan {
 }
 
 func samePlan(a, b NetworkPlan) bool {
-	return a.FullTunnel == b.FullTunnel && strings.Join(a.TunnelDomains, ",") == strings.Join(b.TunnelDomains, ",")
+	return a.FullTunnel == b.FullTunnel && strings.Join(a.TunnelDomains, ",") == strings.Join(b.TunnelDomains, ",") &&
+		strings.Join(a.BypassRoutes, ",") == strings.Join(b.BypassRoutes, ",") && strings.Join(a.TunnelRoutes, ",") == strings.Join(b.TunnelRoutes, ",")
 }

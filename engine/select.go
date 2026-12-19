@@ -23,6 +23,19 @@ type Endpoint struct {
 	Domain    string     `json:"domain,omitempty"`
 	Score     float64    `json:"score"`
 	Load      int        `json:"load"`
+	Features  int        `json:"features,omitempty"`
+}
+
+// onlyP2P keeps the endpoints on P2P servers, the only ones that forward
+// ports.
+func onlyP2P(eps []Endpoint) []Endpoint {
+	var out []Endpoint
+	for _, ep := range eps {
+		if ep.Features&proton.FeatureP2P != 0 {
+			out = append(out, ep)
+		}
+	}
+	return out
 }
 
 // candidates lists the endpoints a selection may use, best score first.
@@ -67,7 +80,7 @@ func candidates(logicals []proton.LogicalServer, sel Selection, lk link, maxTier
 				Logical: l.Name, LogicalID: l.ID, ServerID: s.ID,
 				Country: l.ExitCountry, City: l.City,
 				Entry: a, Ports: ports, PublicKey: s.X25519PublicKey, Domain: s.Domain,
-				Score: l.Score, Load: l.Load,
+				Score: l.Score, Load: l.Load, Features: l.Features,
 			})
 			break
 		}

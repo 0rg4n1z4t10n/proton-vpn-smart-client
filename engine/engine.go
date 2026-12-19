@@ -95,6 +95,11 @@ type running struct {
 	since    time.Time
 	wg       sync.WaitGroup
 	wmu      sync.Mutex
+	// natpmp carries NAT-PMP answers; fwdPort and fwdErr (under e.mu) are
+	// the forwarded port and why there is none.
+	natpmp  chan []byte
+	fwdPort uint16
+	fwdErr  string
 }
 
 // path is the server a domain set (or the default route, ID "") uses.
@@ -217,7 +222,7 @@ func (e *Engine) SetSettings(ctx context.Context, s Settings) error {
 	if r == nil {
 		return nil
 	}
-	if old.Transport != s.Transport || old.Port != s.Port || old.AllowIPv6 != s.AllowIPv6 || old.NetShieldLevel != s.NetShieldLevel || old.Protocol != s.Protocol || !samePlan(old.Plan(), s.Plan()) {
+	if old.Transport != s.Transport || old.Port != s.Port || old.AllowIPv6 != s.AllowIPv6 || old.featureKey() != s.featureKey() || old.Protocol != s.Protocol || !samePlan(old.Plan(), s.Plan()) {
 		// Every session changes; the host reconnects.
 		return ErrReconnectNeeded
 	}
@@ -294,7 +299,8 @@ func (e *Engine) ensureProbeCert(ctx context.Context) error {
 	if cert != nil && time.Now().Unix() < cert.RefreshTime {
 		return nil
 	}
-	c, err := e.requestCert(ctx, k, e.opts.DeviceName+" (probe)", 0)
+	off := 0
+	c, err := e.requestCert(ctx, k, e.opts.DeviceName+" (probe)", proton.CertificateFeatures{NetShieldLevel: &off})
 	if err != nil {
 		if usable(cert) {
 			e.logf("renew probe certificate later: %v", err)
@@ -333,14 +339,19 @@ func (e *Engine) ensureAccount(ctx context.Context) error {
 		return err
 	}
 	e.mu.Lock()
-	cert, ns, needPlan := e.st.Cert, e.st.Settings.NetShieldLevel, e.st.Plan == ""
+	cert, set, have, needPlan := e.st.Cert, e.st.Settings, e.st.CertFeatures, e.st.Plan == ""
 	e.mu.Unlock()
-	if cert == nil || time.Now().Unix() >= cert.RefreshTime || e.st.CertNS != ns {
-		c, err := e.requestCert(ctx, k, e.opts.DeviceName, ns)
+	if have == "" && cert != nil && set.featureKey() == (Settings{NetShieldLevel: e.st.CertNS}).featureKey() {
+		// Certificates before 0.0.6 recorded only NetShield; Proton's
+		// defaults (Accelerator on, no port forwarding) match the rest.
+		have = set.featureKey()
+	}
+	if cert == nil || time.Now().Unix() >= cert.RefreshTime || have != set.featureKey() {
+		c, err := e.requestCert(ctx, k, e.opts.DeviceName, set.certFeatures())
 		switch {
 		case err == nil:
 			e.mu.Lock()
-			e.st.Cert, e.st.CertNS = c, ns
+			e.st.Cert, e.st.CertNS, e.st.CertFeatures = c, set.NetShieldLevel, set.featureKey()
 			e.mu.Unlock()
 			e.save()
 		case usable(cert):
@@ -502,6 +513,10 @@ func (e *Engine) Connect(ctx context.Context, dev tun.Device, offset int) error 
 	r.router = newRouter(func(p []byte) { e.writeTun(r, p) }, s.AllowIPv6)
 	r.router.routeHook = e.routeHook()
 	r.router.setDomainSets(s.DomainSets)
+	if s.PortForwarding {
+		r.natpmp = make(chan []byte, 4)
+		r.router.natpmp = r.natpmp
+	}
 	e.mu.Lock()
 	resolvers := e.resolvers
 	e.mu.Unlock()
@@ -530,6 +545,10 @@ func (e *Engine) Connect(ctx context.Context, dev tun.Device, offset int) error 
 	r.wg.Add(2)
 	go e.readLoop(r)
 	go e.maintain(r)
+	if r.natpmp != nil {
+		r.wg.Add(1)
+		go e.portForwarder(r)
+	}
 	if err := e.syncPaths(rctx, r, s); err != nil {
 		e.logf("domain sets: %v", err)
 	}
@@ -772,6 +791,7 @@ func (e *Engine) setPath(ctx context.Context, r *running, set string, sel Select
 	}
 	maxTier := e.st.MaxTier
 	lk := e.st.Settings.link()
+	p2p := set == "" && e.st.Settings.PortForwarding
 	e.mu.Unlock()
 	defer func() {
 		e.mu.Lock()
@@ -805,6 +825,11 @@ func (e *Engine) setPath(ctx context.Context, r *running, set string, sel Select
 		return fail(err)
 	}
 	cands := candidates(logic, sel, lk, maxTier)
+	if p2p && sel.Mode != ModeManual {
+		if cands = onlyP2P(cands); len(cands) == 0 {
+			return fail(fmt.Errorf("port forwarding needs a P2P server, and none matches this location and plan"))
+		}
+	}
 	if len(cands) == 0 {
 		return fail(errNoServer(sel))
 	}

@@ -75,17 +75,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let hosts4 = hostRoutes.filter { !$0.contains(":") }.sorted().map { NEIPv4Route(destinationAddress: $0, subnetMask: "255.255.255.255") }
         let hosts6 = hostRoutes.filter { $0.contains(":") }.sorted().map { NEIPv6Route(destinationAddress: $0, networkPrefixLength: 128) }
         let dns = NEDNSSettings(servers: ["10.2.0.1"])
+        let rules = CIDRRoutes(plan.fullTunnel ? (plan.bypassRoutes ?? []) : (plan.tunnelRoutes ?? []))
         if plan.fullTunnel {
             v4.includedRoutes = [NEIPv4Route.default()]
-            v4.excludedRoutes = hosts4
+            v4.excludedRoutes = hosts4 + rules.v4
             // IPv6 always enters the tunnel: carried when allowed, dropped
             // by the engine otherwise, so it never leaks around the VPN.
             v6.includedRoutes = [NEIPv6Route.default()]
-            v6.excludedRoutes = hosts6
+            v6.excludedRoutes = hosts6 + rules.v6
             dns.matchDomains = [""]
         } else {
-            v4.includedRoutes = [NEIPv4Route(destinationAddress: "10.2.0.1", subnetMask: "255.255.255.255")] + hosts4
-            v6.includedRoutes = hosts6
+            v4.includedRoutes = [NEIPv4Route(destinationAddress: "10.2.0.1", subnetMask: "255.255.255.255")] + hosts4 + rules.v4
+            v6.includedRoutes = hosts6 + rules.v6
             dns.matchDomains = plan.tunnelDomains ?? []
             dns.matchDomainsNoSearch = true
         }
@@ -168,6 +169,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         } catch {
             log.error("restart connect: \(error.localizedDescription, privacy: .public)")
             cancelTunnelWithError(error)
+        }
+    }
+}
+
+/// Address rules ("203.0.113.0/24", "2001:db8::/32") as routes.
+struct CIDRRoutes {
+    var v4: [NEIPv4Route] = []
+    var v6: [NEIPv6Route] = []
+
+    init(_ cidrs: [String]) {
+        for c in cidrs {
+            let parts = c.split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let bits = Int(parts[1]) else { continue }
+            if parts[0].contains(":") {
+                v6.append(NEIPv6Route(destinationAddress: parts[0], networkPrefixLength: NSNumber(value: bits)))
+            } else if bits >= 0 && bits <= 32 {
+                let mask: UInt32 = bits == 0 ? 0 : ~UInt32(0) << UInt32(32 - bits)
+                let m = [24, 16, 8, 0].map { String((mask >> UInt32($0)) & 0xff) }.joined(separator: ".")
+                v4.append(NEIPv4Route(destinationAddress: parts[0], subnetMask: m))
+            }
         }
     }
 }

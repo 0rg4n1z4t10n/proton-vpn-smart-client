@@ -2,6 +2,7 @@ package engine
 
 import (
 	"net/netip"
+	"sort"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ type Router struct {
 
 	mu      sync.RWMutex
 	matcher *domainMatcher
+	rules   []prefixRule        // address rules, longest prefix first
 	paths   map[string]pathSink // set ID ("" is the default) → sink
 	pinned  map[netip.Addr]*pin
 	queries map[queryKey]string
@@ -37,6 +39,9 @@ type Router struct {
 	routed    map[netip.Addr]bool
 	routeHook RouteHook
 	hookMu    sync.Mutex
+
+	// natpmp receives NAT-PMP answers instead of the system.
+	natpmp chan []byte
 
 	now func() time.Time
 }
@@ -80,6 +85,17 @@ func newRouter(write func([]byte), allowIPv6 bool) *Router {
 // exist are dropped.
 func (r *Router) setDomainSets(sets []DomainSet) {
 	m := newDomainMatcher(sets)
+	var rules []prefixRule
+	for _, s := range sets {
+		if !s.Enabled {
+			continue
+		}
+		ps, _ := s.prefixes()
+		for _, p := range ps {
+			rules = append(rules, prefixRule{p, s.ID})
+		}
+	}
+	sort.SliceStable(rules, func(i, j int) bool { return rules[i].prefix.Bits() > rules[j].prefix.Bits() })
 	live := map[string]bool{"": true}
 	for _, s := range sets {
 		if s.Enabled {
@@ -88,6 +104,7 @@ func (r *Router) setDomainSets(sets []DomainSet) {
 	}
 	r.mu.Lock()
 	r.matcher = m
+	r.rules = rules
 	var remove []netip.Addr
 	for a, p := range r.pinned {
 		if !live[p.set] {
@@ -198,7 +215,9 @@ func (r *Router) Outbound(pkt []byte) {
 		}
 	}
 	r.mu.Lock()
-	if p, ok := r.pinned[ip.dst]; ok {
+	if rs, ok := r.ruleFor(ip.dst); ok {
+		set = rs
+	} else if p, ok := r.pinned[ip.dst]; ok {
 		p.lastUsed = r.now()
 		set = p.set
 	}
@@ -209,9 +228,34 @@ func (r *Router) Outbound(pkt []byte) {
 	}
 }
 
+type prefixRule struct {
+	prefix netip.Prefix
+	set    string
+}
+
+// ruleFor returns the set of the longest address rule that covers a. The
+// caller holds r.mu.
+func (r *Router) ruleFor(a netip.Addr) (string, bool) {
+	for _, rule := range r.rules {
+		if rule.prefix.Contains(a) {
+			return rule.set, true
+		}
+	}
+	return "", false
+}
+
 // Inbound handles one packet a session decrypted.
 func (r *Router) Inbound(pkt []byte) {
 	ip, ok := parseIP(pkt)
+	if ok && r.natpmp != nil {
+		if data, yes := isNATPMPReply(ip); yes {
+			select {
+			case r.natpmp <- append([]byte(nil), data...):
+			default:
+			}
+			return
+		}
+	}
 	if ok && ip.proto == protoUDP && isTunnelDNS(ip.src) {
 		if sp, dp, data, ok := udpPorts(ip.payload); ok && sp == 53 {
 			add, remove := r.learn(dp, data)

@@ -43,6 +43,8 @@ type system struct {
 	// The physical network's gateways, read before the tunnel's routes go
 	// in; direct domain sets' host routes lead to them.
 	gw4, gw6 string
+	// bypass are the address-rule routes around the tunnel, removed on down.
+	bypass []string
 }
 
 func newSystem(logf func(string, ...any)) *system {
@@ -236,7 +238,45 @@ func (s *system) routeAndDNS() error {
 			}
 		}
 	}
+	s.ruleRoutes(plan, name)
 	return s.setDNS()
+}
+
+// ruleRoutes adds the routes for domain sets' address rules: around the
+// tunnel with a full tunnel, into it otherwise. They go with the
+// interface, except the ones around it, which down removes.
+func (s *system) ruleRoutes(plan engine.NetworkPlan, name string) {
+	s.mu.Lock()
+	gw4, gw6 := s.gw4, s.gw6
+	s.mu.Unlock()
+	cidrs := plan.TunnelRoutes
+	if plan.FullTunnel {
+		cidrs = plan.BypassRoutes
+	}
+	for _, c := range cidrs {
+		fam, gw := "-inet", gw4
+		if strings.Contains(c, ":") {
+			fam, gw = "-inet6", gw6
+		}
+		args := []string{"-q", "-n", "add", fam, "-net", c}
+		switch {
+		case !plan.FullTunnel:
+			args = append(args, "-interface", name)
+		case gw != "":
+			args = append(args, gw)
+		default:
+			s.logf("address rule %s: no %s gateway", c, fam)
+			continue
+		}
+		if err := run("/sbin/route", args...); err != nil && !strings.Contains(err.Error(), "File exists") {
+			s.logf("address rule %s: %v", c, err)
+		}
+	}
+	s.mu.Lock()
+	if plan.FullTunnel {
+		s.bypass = append([]string(nil), cidrs...)
+	}
+	s.mu.Unlock()
 }
 
 // routes adds and removes host routes for single addresses: around the
@@ -282,6 +322,17 @@ func (s *system) routes(add, remove []netip.Addr) error {
 // down removes DNS and the interface. Routes go with the interface.
 func (s *system) down() {
 	s.restoreDNS()
+	s.mu.Lock()
+	bypass := s.bypass
+	s.bypass = nil
+	s.mu.Unlock()
+	for _, c := range bypass {
+		fam := "-inet"
+		if strings.Contains(c, ":") {
+			fam = "-inet6"
+		}
+		_ = run("/sbin/route", "-q", "-n", "delete", fam, "-net", c)
+	}
 	s.mu.Lock()
 	dev := s.dev
 	s.dev, s.name = nil, ""

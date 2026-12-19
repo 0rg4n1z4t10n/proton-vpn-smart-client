@@ -3,6 +3,7 @@
 package fakeproton
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/proton"
 	"github.com/t0rr3sp3dr0/proton-vpn-smart-client/tunnel"
 )
 
@@ -52,6 +54,13 @@ func StartServer(name, country string, status int, clientPub []byte) (*Server, e
 	}
 	s.close = append(s.close, func() { pc.Close() })
 	go dnsLoop(pc)
+	np, err := ts.Net.ListenUDPAddrPort(netip.AddrPortFrom(tunnel.DNSv4, 5351))
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	s.close = append(s.close, func() { np.Close() })
+	go natpmpLoop(np)
 	return s, nil
 }
 
@@ -59,6 +68,30 @@ func StartServer(name, country string, status int, clientPub []byte) (*Server, e
 func (s *Server) Close() {
 	for i := len(s.close) - 1; i >= 0; i-- {
 		s.close[i]()
+	}
+}
+
+// ForwardedPort is the public port the fake NAT-PMP gateway hands out.
+const ForwardedPort = 40001
+
+// natpmpLoop answers NAT-PMP mapping requests (RFC 6886) with ForwardedPort.
+func natpmpLoop(pc net.PacketConn) {
+	buf := make([]byte, 64)
+	for {
+		n, addr, err := pc.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		if n < 12 || buf[0] != 0 || (buf[1] != 1 && buf[1] != 2) {
+			continue
+		}
+		out := make([]byte, 16)
+		out[1] = buf[1] + 128
+		binary.BigEndian.PutUint32(out[4:], 1)
+		copy(out[8:10], buf[4:6])
+		binary.BigEndian.PutUint16(out[10:], ForwardedPort)
+		copy(out[12:16], buf[8:12])
+		pc.WriteTo(out, addr)
 	}
 }
 
@@ -160,7 +193,7 @@ func NewAPIWith(servers []*Server, o *APIOptions) *httptest.Server {
 			ep := s.Endpoint
 			list = append(list, map[string]any{
 				"ID": s.Name, "Name": s.Name, "EntryCountry": s.Country, "ExitCountry": s.Country,
-				"Tier": 2, "Status": 1, "Score": float64(i), "Load": 10,
+				"Tier": 2, "Status": 1, "Score": float64(i), "Load": 10, "Features": proton.FeatureP2P,
 				"Servers": []map[string]any{{
 					"ID": s.Name + "-1", "EntryIP": ep.Addr().String(), "Status": 1, "X25519PublicKey": s.PublicKey,
 					"EntryPerProtocol": map[string]any{"WireGuardTCP": map[string]any{"IPv4": ep.Addr().String(), "Ports": []int{int(ep.Port())}}},
@@ -174,7 +207,7 @@ func NewAPIWith(servers []*Server, o *APIOptions) *httptest.Server {
 			}
 			list = append(list, map[string]any{
 				"ID": s.Name, "Name": s.Name, "EntryCountry": s.Country, "ExitCountry": s.Country,
-				"Tier": 2, "Status": 1, "Score": float64(len(list)), "Load": 10,
+				"Tier": 2, "Status": 1, "Score": float64(len(list)), "Load": 10, "Features": proton.FeatureP2P,
 				"Servers": []map[string]any{{
 					"ID": s.Name + "-1", "EntryIP": s.Addr.Addr().String(), "Status": 1, "Domain": s.Domain,
 					"EntryPerProtocol": map[string]any{key: map[string]any{"IPv4": s.Addr.Addr().String(), "Ports": []int{int(s.Addr.Port())}}},

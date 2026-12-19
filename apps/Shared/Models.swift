@@ -22,6 +22,9 @@ struct NetworkPlan: Codable, Equatable {
     /// around it. Otherwise only domain sets use the VPN.
     var fullTunnel: Bool = true
     var tunnelDomains: [String]?
+    /// Address rules that go around the tunnel (full tunnel) or into it.
+    var bypassRoutes: [String]?
+    var tunnelRoutes: [String]?
 }
 
 enum Transport: String, Codable, CaseIterable, Identifiable {

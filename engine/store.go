@@ -18,6 +18,8 @@ type state struct {
 	KeySeed string              `json:"keySeed,omitempty"` // base64 Ed25519 seed
 	Cert    *proton.Certificate `json:"cert,omitempty"`
 	CertNS  int                 `json:"certNetShield,omitempty"`
+	// CertFeatures is Settings.featureKey of the features Cert carries.
+	CertFeatures string `json:"certFeatures,omitempty"`
 	// A second key for probes. A server treats one key as one peer, so a
 	// probe with the connection's key would take over the live tunnel.
 	ProbeKeySeed string               `json:"probeKeySeed,omitempty"`
